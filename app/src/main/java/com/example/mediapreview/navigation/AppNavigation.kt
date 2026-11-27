@@ -18,6 +18,7 @@ import com.example.mediapreview.ui.gallery.GalleryViewModel
 import com.example.mediapreview.ui.music.MusicViewModel
 import com.example.mediapreview.ui.settings.SettingsScreen
 import com.example.mediapreview.ui.settings.SettingsViewModel
+import com.example.mediapreview.ui.viewer.ImageCropScreen
 import com.example.mediapreview.ui.viewer.MediaPagerScreen
 
 @Composable
@@ -60,6 +61,19 @@ fun AppNavigation() {
             MediaPagerScreen(
                 initialIndex = index,
                 viewModel = sharedViewModel,
+                onCropClick = { currentIndex -> navController.navigate("crop/$currentIndex") },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = "crop/{index}",
+            arguments = listOf(navArgument("index") { type = NavType.IntType })
+        ) { backStack ->
+            val index = backStack.arguments?.getInt("index") ?: 0
+            ImageCropScreen(
+                initialIndex = index,
+                viewModel = sharedViewModel,
                 onBack = { navController.popBackStack() }
             )
         }
@@ -67,6 +81,7 @@ fun AppNavigation() {
         composable("settings") {
             SettingsScreen(
                 viewModel = settingsViewModel,
+                galleryViewModel = sharedViewModel,
                 onBack = { navController.popBackStack() }
             )
         }

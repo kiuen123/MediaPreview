@@ -13,7 +13,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.mediapreview"
-        minSdk = 35
+        minSdk = 33
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
@@ -56,6 +56,7 @@ dependencies {
     implementation(libs.coil.video)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.session)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.appcompat)
     testImplementation(libs.junit)

@@ -1,4 +1,4 @@
-package com.example.mediapreview.ui.gallery
+﻿package com.example.mediapreview.ui.gallery
 
 import android.Manifest
 import android.app.Activity
@@ -92,19 +92,19 @@ fun GalleryScreen(
     var searchActive by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
 
-    // ── Custom album dialog states ─────────────────────────────────────────
+    // ── Custom album dialog states ──────────────────────────────────────────
     var showCreateAlbumDialog by remember { mutableStateOf(false) }
     var longPressedCustomAlbum by remember { mutableStateOf<String?>(null) }
     var showAddToAlbumDialog by remember { mutableStateOf(false) }
 
-    // ── Folder lock dialog states ──────────────────────────────────────────
+    // ── Folder lock dialog states ───────────────────────────────────────────
     var longPressedFolder by remember { mutableStateOf<String?>(null) }
     var folderToSetPassword by remember { mutableStateOf<String?>(null) }
     var folderToRemoveLock by remember { mutableStateOf<String?>(null) }
     var folderToChangePassword by remember { mutableStateOf<String?>(null) }
     var pendingLockAfterPermission by remember { mutableStateOf<String?>(null) }
     var showStoragePermissionDialog by remember { mutableStateOf(false) }
-    // ── App-permission dialog state ────────────────────────────────────────
+    // ── App-permission dialog state ─────────────────────────────────────────
     var folderToManageAppPermissions by remember { mutableStateOf<String?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -710,7 +710,7 @@ private fun EmptyPlaceholder(state: GalleryState) {
     }
 }
 
-// ── Top bars ────────────────────────────────────────────────────────────────
+// ── Top bars ───────────────────────────────────────────────────────────────────
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -808,7 +808,7 @@ private fun SearchTopBar(query: String, onQueryChange: (String) -> Unit, onClose
     )
 }
 
-// ── Bottom bars ─────────────────────────────────────────────────────────────
+// ── Bottom bars ────────────────────────────────────────────────────────────────
 
 @Composable
 private fun GlobalNavigationBar(currentTab: NavigationTab, onTabSelected: (NavigationTab) -> Unit) {
@@ -947,7 +947,7 @@ private fun SelectionAction(icon: ImageVector, label: String, onClick: () -> Uni
     }
 }
 
-// ── Helpers ─────────────────────────────────────────────────────────────────
+// ── Helpers ────────────────────────────────────────────────────────────────────
 
 private fun DisplayMode.icon(): ImageVector = when (this) {
     DisplayMode.FLAT   -> Icons.Default.GridView
@@ -966,7 +966,7 @@ private fun DisplayModeMenuItem(label: String, icon: ImageVector, selected: Bool
     )
 }
 
-// ── Grid ─────────────────────────────────────────────────────────────────────
+// ── Grid ───────────────────────────────────────────────────────────────────────
 
 @Composable
 private fun MediaGrid(
@@ -1033,7 +1033,7 @@ private fun MediaGrid(
     }
 }
 
-// ── Custom Album Card ─────────────────────────────────────────────────────────
+// ── Custom Album Card ──────────────────────────────────────────────────────────
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -1094,7 +1094,7 @@ private fun CustomAlbumCardItem(
     }
 }
 
-// ── Folder card ──────────────────────────────────────────────────────────────
+// ── Folder card ────────────────────────────────────────────────────────────────
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -1171,7 +1171,7 @@ private fun FolderCardItem(
     }
 }
 
-// ── Section header ───────────────────────────────────────────────────────────
+// ── Section header ─────────────────────────────────────────────────────────────
 
 @Composable
 fun GroupHeader(label: String, count: Int) {
@@ -1185,7 +1185,7 @@ fun GroupHeader(label: String, count: Int) {
     }
 }
 
-// ── Media cell ───────────────────────────────────────────────────────────────
+// ── Media cell ─────────────────────────────────────────────────────────────────
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -1232,508 +1232,5 @@ fun formatDuration(millis: Long): String {
     val totalSeconds = millis / 1000
     val hours = totalSeconds / 3600; val minutes = (totalSeconds % 3600) / 60; val seconds = totalSeconds % 60
     return if (hours > 0) "%d:%02d:%02d".format(hours, minutes, seconds) else "%d:%02d".format(minutes, seconds)
-}
-
-// ── Custom Album Dialogs ──────────────────────────────────────────────────────
-
-@Composable
-private fun CreateCustomAlbumDialog(onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Collections, null) },
-        title = { Text("Tạo album tùy chỉnh") },
-        text = {
-            OutlinedTextField(value = name, onValueChange = { name = it; error = false },
-                label = { Text("Tên album") }, singleLine = true, isError = error,
-                supportingText = if (error) ({ Text("Tên không được để trống") }) else null,
-                modifier = Modifier.fillMaxWidth())
-        },
-        confirmButton = { TextButton(onClick = { if (name.isBlank()) error = true else onConfirm(name.trim()) }) { Text("Tạo") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
-    )
-}
-
-@Composable
-private fun AddToCustomAlbumDialog(
-    albums: List<com.example.mediapreview.data.CustomAlbumInfo>,
-    onSelect: (String) -> Unit, onCreate: (String) -> Unit, onDismiss: () -> Unit,
-) {
-    var showCreate by remember { mutableStateOf(false) }
-    if (showCreate) {
-        CreateCustomAlbumDialog(onConfirm = { onCreate(it) }, onDismiss = { showCreate = false })
-        return
-    }
-    AlertDialog(onDismissRequest = onDismiss,
-        title = { Text("Thêm vào album") },
-        text = {
-            Column {
-                TextButton(onClick = { showCreate = true }, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.Add, null, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp)); Text("Tạo album mới")
-                }
-                if (albums.isEmpty()) {
-                    Text("Chưa có album tùy chỉnh", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(8.dp))
-                } else {
-                    albums.forEach { album ->
-                        TextButton(onClick = { onSelect(album.name) }, modifier = Modifier.fillMaxWidth()) {
-                            Icon(Icons.Default.Collections, null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(8.dp)); Text(album.name)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } }
-    )
-}
-
-// ── Password Dialogs ──────────────────────────────────────────────────────────
-
-@Composable
-private fun ChangePasswordDialog(folderName: String, onConfirm: (oldPwd: String, newPwd: String) -> Boolean, onDismiss: () -> Unit) {
-    var oldPassword by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.Key, null) }, title = { Text("Đổi mật khẩu") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Đổi mật khẩu cho \"$folderName\"", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value = oldPassword, onValueChange = { oldPassword = it; errorMsg = null },
-                    label = { Text("Mật khẩu hiện tại") }, singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = newPassword, onValueChange = { newPassword = it; errorMsg = null },
-                    label = { Text("Mật khẩu mới") }, singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
-                    }}, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = confirmPassword, onValueChange = { confirmPassword = it; errorMsg = null },
-                    label = { Text("Xác nhận mật khẩu mới") }, singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth())
-                if (errorMsg != null) Text(errorMsg!!, color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelSmall)
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                when {
-                    oldPassword.isBlank() -> errorMsg = "Nhập mật khẩu hiện tại."
-                    newPassword.isBlank() -> errorMsg = "Mật khẩu mới không được để trống."
-                    newPassword.length < 4 -> errorMsg = "Mật khẩu mới phải có ít nhất 4 ký tự."
-                    newPassword != confirmPassword -> errorMsg = "Mật khẩu xác nhận không khớp."
-                    else -> if (!onConfirm(oldPassword, newPassword)) { errorMsg = "Mật khẩu hiện tại không đúng."; oldPassword = "" }
-                }
-            }) { Text("Đổi mật khẩu") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
-    )
-}
-
-@Composable
-private fun ManageStoragePermissionDialog(context: android.content.Context, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.Storage, null) },
-        title = { Text("Cần quyền quản lý bộ nhớ") },
-        text = {
-            Text("Để ẩn hoàn toàn các ảnh và video với tất cả ứng dụng khác khi khóa thư mục, " +
-                    "ứng dụng cần quyền \"Quản lý tất cả file\".\n\n" +
-                    "Nhấn \"Đi đến Cài đặt\", bật quyền này, rồi quay lại để tiếp tục khóa thư mục.",
-                style = MaterialTheme.typography.bodyMedium)
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                    data = Uri.fromParts("package", context.packageName, null)
-                }
-                try { context.startActivity(intent) }
-                catch (_: Exception) { context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-                onDismiss()
-            }) { Text("Đi đến Cài đặt") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Để sau") } }
-    )
-}
-
-@Composable
-private fun SetPasswordDialog(
-    folderName: String,
-    onConfirm: (String) -> Unit,
-    onBiometricLock: (() -> Unit)? = null,
-    onDismiss: () -> Unit,
-) {
-    var password by remember { mutableStateOf("") }
-    var confirmPassword by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.Lock, null) }, title = { Text("Khóa thư mục") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Đặt mật khẩu để khóa \"$folderName\".", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(value = password, onValueChange = { password = it; errorMsg = null },
-                    label = { Text("Mật khẩu") }, singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
-                        Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
-                    }}, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = confirmPassword, onValueChange = { confirmPassword = it; errorMsg = null },
-                    label = { Text("Xác nhận mật khẩu") }, singleLine = true,
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth())
-                if (errorMsg != null) Text(errorMsg!!, color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelSmall)
-                if (onBiometricLock != null) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Text("Hoặc khóa bằng sinh trắc học", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = onBiometricLock, modifier = Modifier.fillMaxWidth()) {
-                        Icon(Icons.Default.Fingerprint, null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Dùng vân tay / khuôn mặt để khóa")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                when {
-                    password.isBlank() -> errorMsg = "Mật khẩu không được để trống."
-                    password.length < 4 -> errorMsg = "Mật khẩu phải có ít nhất 4 ký tự."
-                    password != confirmPassword -> errorMsg = "Mật khẩu xác nhận không khớp."
-                    else -> onConfirm(password)
-                }
-            }) { Text("Khóa") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
-    )
-}
-
-@Composable
-private fun EnterPasswordDialog(
-    title: String, message: String, confirmLabel: String,
-    onConfirm: (String) -> Boolean,
-    onBiometricAuth: (() -> Unit)?,
-    biometricOnly: Boolean = false,
-    onDismiss: () -> Unit,
-) {
-    var password by remember { mutableStateOf("") }
-    var showPassword by remember { mutableStateOf(false) }
-    var showError by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss, icon = { Icon(Icons.Default.Lock, null) }, title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(message, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!biometricOnly) {
-                    OutlinedTextField(value = password, onValueChange = { password = it; showError = false },
-                        label = { Text("Mật khẩu") }, singleLine = true, isError = showError,
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        trailingIcon = { IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility, null)
-                        }}, modifier = Modifier.fillMaxWidth())
-                    if (showError) Text("Mật khẩu không đúng. Vui lòng thử lại.",
-                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
-                }
-                // Biometric option
-                if (onBiometricAuth != null) {
-                    if (biometricOnly) {
-                        Text("Thư mục này được khóa bằng sinh trắc học.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TextButton(
-                        onClick = { onBiometricAuth(); if (!biometricOnly) onDismiss() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(Icons.Default.Fingerprint, null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Dùng sinh trắc học")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (!biometricOnly) {
-                TextButton(onClick = {
-                    if (!onConfirm(password)) { showError = true; password = "" }
-                }) { Text(confirmLabel) }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } }
-    )
-}
-
-// ── App Permission Manager Dialog ─────────────────────────────────────────────
-
-/** Lightweight model for an installed app shown in the permission manager. */
-private data class InstalledAppInfo(val packageName: String, val label: String)
-
-/**
- * Builds content:// FileProvider URIs for every media file inside the locked
- * folder's secure storage directory.
- *
- * The secure directory is:
- *   Android/data/<package>/files/locked/<sanitisedFolderName>/
- *
- * Other apps can read these URIs only if they have been granted permission via
- * [Context.grantUriPermission] – see [AppFolderPermissionRepository].
- */
-private fun buildFileUrisForFolder(context: android.content.Context, folderName: String): List<Uri> {
-    val sanitized = folderName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
-    val secureDir = File(context.getExternalFilesDir("locked"), sanitized)
-    return secureDir.listFiles()
-        ?.filter { it.isFile }
-        ?.mapNotNull { file ->
-            try {
-                FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-            } catch (_: Exception) { null }
-        } ?: emptyList()
-}
-
-/**
- * Sends all files in the locked folder to [packageName] via an Android Intent.
- *
- * Flow:
- *  1. Build content:// URIs for every file via FileProvider (our app already
- *     called grantUriPermission for this package, so the OS allows the access).
- *  2. Fire [Intent.ACTION_SEND_MULTIPLE] targeted to [packageName].
- *     • If the target app does not handle ACTION_SEND_MULTIPLE we fall back to
- *       [Intent.ACTION_VIEW] on the first file.
- *     • If the target app has no matching Activity at all we fall back to a
- *       system chooser so the user can pick another viewer.
- */
-private fun openFilesInApp(context: android.content.Context, packageName: String, uris: List<Uri>) {
-    if (uris.isEmpty()) {
-        Toast.makeText(context, "Không có file nào trong thư mục này", Toast.LENGTH_SHORT).show()
-        return
-    }
-
-    // Determine the most specific MIME type we can broadcast.
-    val mimeTypes = uris.mapNotNull { context.contentResolver.getType(it) }.toSet()
-    val mimeType = when {
-        mimeTypes.isEmpty()                            -> "*/*"
-        mimeTypes.size == 1                            -> mimeTypes.first()
-        mimeTypes.all { it.startsWith("image/") }  -> "image/*"
-        mimeTypes.all { it.startsWith("video/") }  -> "video/*"
-        else                                           -> "*/*"
-    }
-
-    fun launchFallbackChooser() {
-        // No package restriction – let the user pick any matching app.
-        val fallbackIntent = if (uris.size == 1) {
-            Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uris[0], mimeType)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-        } else {
-            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-                type = mimeType
-                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-        }
-        context.startActivity(Intent.createChooser(fallbackIntent, "Mở bằng…"))
-    }
-
-    val baseIntent = if (uris.size == 1) {
-        Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uris[0], mimeType)
-            setPackage(packageName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    } else {
-        Intent(Intent.ACTION_SEND_MULTIPLE).apply {
-            type = mimeType
-            setPackage(packageName)
-            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-    }
-
-    try {
-        context.startActivity(baseIntent)
-    } catch (_: Exception) {
-        // Target package doesn't handle this intent type → use system chooser.
-        launchFallbackChooser()
-    }
-}
-
-/**
- * Dialog that lets the user:
- *  1. Tick apps that are ALLOWED to access the locked folder.
- *  2. Tap the ▶ button to open the folder's content in that app right now.
- *
- * Why the "Open" button is required:
- *   Files are stored in app-private secure storage which MediaStore never
- *   indexes.  Granting URI permission alone is not enough: the other app also
- *   needs to RECEIVE the URIs.  Tapping ▶ fires an Intent that delivers
- *   every file URI to the selected app so it can open them immediately.
- */
-@Composable
-private fun AppPermissionManagerDialog(
-    folderName: String,
-    viewModel: GalleryViewModel,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    var installedApps   by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
-    var grantedPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var isLoading       by remember { mutableStateOf(true) }
-
-    LaunchedEffect(folderName) {
-        grantedPackages = viewModel.getGrantedAppsForFolder(folderName)
-        val apps = withContext(Dispatchers.IO) {
-            val pm = context.packageManager
-            val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(launcherIntent, 0)
-                .map { it.activityInfo.packageName }
-                .distinct()
-                .filter { it != context.packageName }
-                .map { pkg ->
-                    InstalledAppInfo(
-                        packageName = pkg,
-                        label = try {
-                            @Suppress("DEPRECATION")
-                            pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                        } catch (_: Exception) { pkg },
-                    )
-                }
-                .sortedBy { it.label.lowercase() }
-        }
-        installedApps = apps
-        isLoading = false
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon  = { Icon(Icons.Default.PhoneAndroid, contentDescription = null) },
-        title = { Text("Chia sẻ với ứng dụng") },
-        text  = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // ── How-to hint ────────────────────────────────────────────
-                Card(
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Icon(
-                            Icons.Default.Info, null,
-                            modifier = Modifier.size(16.dp).padding(top = 1.dp),
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "✔ Tích chọn ứng dụng để cấp quyền.\n" +
-                                    "▶ Nhấn nút Mở để gửi ảnh/video sang app ngay.\n" +
-                                    "📂 Sau khi cấp quyền, mở trình chọn tệp trong app khác → chọn \"MediaPreview\" để thấy thư mục này.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                }
-
-                if (isLoading) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(120.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator() }
-                } else if (installedApps.isEmpty()) {
-                    Text(
-                        "Không tìm thấy ứng dụng nào.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(8.dp),
-                    )
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
-                        lazyItems(installedApps, key = { it.packageName }) { app ->
-                            val granted = app.packageName in grantedPackages
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        if (granted) {
-                                            viewModel.revokeAppFolderPermission(folderName, app.packageName)
-                                            grantedPackages = grantedPackages - app.packageName
-                                        } else {
-                                            viewModel.grantAppFolderPermission(folderName, app.packageName)
-                                            grantedPackages = grantedPackages + app.packageName
-                                        }
-                                    }
-                                    .padding(vertical = 4.dp, horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Checkbox(
-                                    checked = granted,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            viewModel.grantAppFolderPermission(folderName, app.packageName)
-                                            grantedPackages = grantedPackages + app.packageName
-                                        } else {
-                                            viewModel.revokeAppFolderPermission(folderName, app.packageName)
-                                            grantedPackages = grantedPackages - app.packageName
-                                        }
-                                    },
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text       = app.label,
-                                        style      = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (granted) FontWeight.SemiBold else FontWeight.Normal,
-                                    )
-                                    Text(
-                                        text     = app.packageName,
-                                        style    = MaterialTheme.typography.labelSmall,
-                                        color    = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                // ── "Open in app" button (only shown when granted) ──
-                                AnimatedVisibility(visible = granted) {
-                                    IconButton(
-                                        onClick = {
-                                            val uris = buildFileUrisForFolder(context, folderName)
-                                            openFilesInApp(context, app.packageName, uris)
-                                        },
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector        = Icons.Default.OpenInNew,
-                                            contentDescription = "Mở trong ${app.label}",
-                                            tint               = MaterialTheme.colorScheme.primary,
-                                            modifier           = Modifier.size(20.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            HorizontalDivider(thickness = 0.5.dp)
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton  = {},
-        dismissButton  = { TextButton(onClick = onDismiss) { Text("Đóng") } },
-    )
 }
 

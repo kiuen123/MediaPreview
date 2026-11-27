@@ -67,6 +67,7 @@ import kotlin.math.absoluteValue
 fun MediaPagerScreen(
     initialIndex: Int,
     viewModel: GalleryViewModel,
+    onCropClick: (Int) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -164,7 +165,11 @@ fun MediaPagerScreen(
             ) {
                 if (item.isVideo) {
                     if (page == pagerState.settledPage) {
-                        VideoPage(uri = item.uri, onTap = { barsVisible = !barsVisible })
+                        VideoPage(
+                            uri = item.uri,
+                            isCurrentPage = page == pagerState.currentPage,
+                            onTap = { barsVisible = !barsVisible },
+                        )
                     } else {
                         // Thumbnail for non-current video pages
                         Box(
@@ -226,8 +231,11 @@ fun MediaPagerScreen(
                             tint = if (isFav) Color(0xFFFF4081) else Color.White
                         )
                     }
-                    // Edit button (images only)
+                    // Crop & Edit buttons (images only)
                     if (!currentItem.isVideo) {
+                        IconButton(onClick = { onCropClick(pagerState.currentPage) }) {
+                            Icon(Icons.Default.Crop, "Cắt ảnh", tint = Color.White)
+                        }
                         IconButton(onClick = {
                             val intent = Intent(Intent.ACTION_EDIT).apply {
                                 setDataAndType(currentItem.uri, currentItem.mimeType)
@@ -404,16 +412,25 @@ private fun ImagePage(
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun VideoPage(uri: android.net.Uri, @Suppress("UNUSED_PARAMETER") onTap: () -> Unit) {
+private fun VideoPage(
+    uri: android.net.Uri,
+    isCurrentPage: Boolean,
+    @Suppress("UNUSED_PARAMETER") onTap: () -> Unit,
+) {
     val context = LocalContext.current
-    val exoPlayer = remember {
+    val exoPlayer = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
             prepare()
-            playWhenReady = true
+            playWhenReady = isCurrentPage
         }
     }
-    DisposableEffect(Unit) {
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage) {
+            exoPlayer.pause()
+        }
+    }
+    DisposableEffect(exoPlayer) {
         onDispose { exoPlayer.stop(); exoPlayer.release() }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {

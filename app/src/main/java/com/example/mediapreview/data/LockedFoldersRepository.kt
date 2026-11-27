@@ -1,10 +1,18 @@
 package com.example.mediapreview.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
-class LockedFoldersRepository(context: Context) {
-    private val prefs = context.getSharedPreferences("locked_folders", Context.MODE_PRIVATE)
+class LockedFoldersRepository internal constructor(
+    private val prefs: SharedPreferences,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("locked_folders", Context.MODE_PRIVATE)
+    )
 
     /** Returns names of all locked folders (excludes internal path/count/securePath/biometric storage keys). */
     fun getLockedFolders(): Set<String> =
@@ -20,7 +28,7 @@ class LockedFoldersRepository(context: Context) {
     fun isLocked(folderName: String): Boolean = prefs.contains(folderName)
 
     /**
-     * Lock a folder: save hashed password, the real filesystem path, and item count
+     * Lock a folder: save salted PBKDF2 password hash, the real filesystem path, and item count
      * (so we can still display the folder card after files are hidden from MediaStore).
      */
     fun lockFolder(
@@ -30,7 +38,8 @@ class LockedFoldersRepository(context: Context) {
         itemCount: Int = 0,
     ) {
         prefs.edit()
-            .putString(folderName, hash(folderName, password))
+            .putString(folderName, hashPbkdf2(password))
+            .remove(folderName + BIOMETRIC_SUFFIX)
             .also { ed ->
                 if (folderPath != null) ed.putString(folderName + PATH_SUFFIX, folderPath)
                 ed.putInt(folderName + COUNT_SUFFIX, itemCount)
@@ -75,7 +84,7 @@ class LockedFoldersRepository(context: Context) {
     ) {
         val internalPassword = java.util.UUID.randomUUID().toString()
         prefs.edit()
-            .putString(folderName, hash(folderName, internalPassword))
+            .putString(folderName, hashPbkdf2(internalPassword))
             .putBoolean(folderName + BIOMETRIC_SUFFIX, true)
             .also { ed ->
                 if (folderPath != null) ed.putString(folderName + PATH_SUFFIX, folderPath)
@@ -88,14 +97,25 @@ class LockedFoldersRepository(context: Context) {
     fun isBiometricOnly(folderName: String): Boolean =
         prefs.getBoolean(folderName + BIOMETRIC_SUFFIX, false)
 
-    /** Change password without unlocking the folder. */
+    /** Change password without unlocking the folder (and clear biometric-only flag if set). */
     fun changePassword(folderName: String, newPassword: String) {
-        prefs.edit().putString(folderName, hash(folderName, newPassword)).apply()
+        prefs.edit()
+            .putString(folderName, hashPbkdf2(newPassword))
+            .remove(folderName + BIOMETRIC_SUFFIX)
+            .apply()
     }
 
     fun verifyPassword(folderName: String, password: String): Boolean {
         val stored = prefs.getString(folderName, null) ?: return false
-        return stored == hash(folderName, password)
+        return if (stored.startsWith(PBKDF2_PREFIX)) {
+            verifyPbkdf2(password, stored)
+        } else {
+            // Backward compatibility with legacy SHA-256 hashes
+            MessageDigest.isEqual(
+                stored.toByteArray(Charsets.UTF_8),
+                legacySha256(folderName, password).toByteArray(Charsets.UTF_8)
+            )
+        }
     }
 
     fun unlockFolder(folderName: String) {
@@ -108,10 +128,45 @@ class LockedFoldersRepository(context: Context) {
             .apply()
     }
 
-    private fun hash(folderName: String, password: String): String {
+    private fun hashPbkdf2(password: String): String {
+        val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
+        val derived = derivePbkdf2(password, salt)
+        return "$PBKDF2_PREFIX${salt.toHex()}:${derived.toHex()}"
+    }
+
+    private fun verifyPbkdf2(password: String, stored: String): Boolean {
+        val parts = stored.removePrefix(PBKDF2_PREFIX).split(':')
+        if (parts.size != 2) return false
+        val salt = parts[0].hexToBytes() ?: return false
+        val expected = parts[1].hexToBytes() ?: return false
+        val actual = derivePbkdf2(password, salt)
+        return MessageDigest.isEqual(actual, expected)
+    }
+
+    private fun derivePbkdf2(password: String, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(spec)
+            .encoded
+    }
+
+    private fun legacySha256(folderName: String, password: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val bytes = digest.digest("$folderName:$password".toByteArray(Charsets.UTF_8))
-        return bytes.joinToString("") { "%02x".format(it) }
+        return bytes.toHex()
+    }
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+    private fun String.hexToBytes(): ByteArray? {
+        if (length % 2 != 0) return null
+        return try {
+            ByteArray(length / 2) { i ->
+                substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+        } catch (_: NumberFormatException) {
+            null
+        }
     }
 
     companion object {
@@ -121,5 +176,10 @@ class LockedFoldersRepository(context: Context) {
         private const val SECURE_PATH_SUFFIX = "\u0000securePath"
         /** Flag indicating the folder was locked with biometric-only (no user-known password). */
         private const val BIOMETRIC_SUFFIX   = "\u0000biometric"
+
+        private const val PBKDF2_PREFIX     = "pbkdf2:"
+        private const val PBKDF2_ITERATIONS = 10_000
+        private const val SALT_BYTES        = 16
+        private const val KEY_LENGTH_BITS   = 256
     }
 }

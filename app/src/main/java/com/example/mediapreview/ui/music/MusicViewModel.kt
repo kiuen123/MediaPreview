@@ -1,15 +1,20 @@
 package com.example.mediapreview.ui.music
 
 import android.app.Application
+import android.content.ComponentName
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.example.mediapreview.data.MusicItem
 import com.example.mediapreview.data.MusicRepository
 import com.example.mediapreview.data.PlaylistInfo
 import com.example.mediapreview.data.PlaylistRepository
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +51,9 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     )
     val state: StateFlow<MusicState> = _state
 
-    val player: ExoPlayer = ExoPlayer.Builder(application).build()
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var activeQueue: List<MusicItem> = emptyList()
 
     private var progressJob: Job? = null
 
@@ -57,10 +64,11 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val player = controller ?: return
             val index = player.currentMediaItemIndex
-            val songs = _state.value.songs
-            if (index in songs.indices) {
-                _state.update { it.copy(currentSong = songs[index]) }
+            val queue = activeQueue.ifEmpty { _state.value.songs }
+            if (index in queue.indices) {
+                _state.update { it.copy(currentSong = queue[index]) }
             }
             startProgressTracking()
         }
@@ -73,11 +81,38 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    init {
+        val token = SessionToken(
+            application,
+            ComponentName(application, MusicPlaybackService::class.java)
+        )
+        val future = MediaController.Builder(application, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            try {
+                val mc = future.get()
+                controller = mc
+                mc.addListener(playerListener)
+                _state.update {
+                    it.copy(
+                        isPlaying = mc.isPlaying,
+                        shuffleEnabled = mc.shuffleModeEnabled,
+                        repeatMode = mc.repeatMode,
+                    )
+                }
+                if (mc.isPlaying) startProgressTracking()
+            } catch (e: Exception) {
+                _state.update { it.copy(error = e.message) }
+            }
+        }, ContextCompat.getMainExecutor(application))
+    }
+
     private fun startProgressTracking() {
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
             while (true) {
                 delay(250)
+                val player = controller ?: break
                 val dur = player.duration.coerceAtLeast(0)
                 _state.update {
                     it.copy(currentPositionMs = player.currentPosition, durationMs = dur)
@@ -87,12 +122,8 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs)
+        controller?.seekTo(positionMs)
         _state.update { it.copy(currentPositionMs = positionMs) }
-    }
-
-    init {
-        player.addListener(playerListener)
     }
 
     fun loadMusic() {
@@ -121,6 +152,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playSong(song: MusicItem) {
+        val player = controller ?: return
         val songs = _state.value.songs
         val index = songs.indexOfFirst { it.id == song.id }
         if (index < 0) return
@@ -130,28 +162,27 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        player.clearMediaItems()
-        songs.forEach { s -> player.addMediaItem(MediaItem.fromUri(s.uri)) }
-        player.seekTo(index, 0)
+        activeQueue = songs
+        player.setMediaItems(songs.map { it.toMediaItem() }, index, 0L)
         player.prepare()
         player.play()
         _state.update { it.copy(currentSong = song, isPlaying = true) }
     }
 
     fun togglePlayPause() {
+        val player = controller ?: return
         if (player.isPlaying) player.pause() else player.play()
     }
 
     fun skipToNext() {
+        val player = controller ?: return
         if (player.hasNextMediaItem()) {
             player.seekToNextMediaItem()
-            // currentSong updated by onMediaItemTransition listener
         }
     }
 
     fun skipToPrevious() {
-        player.seekToPreviousMediaItem()
-        // currentSong updated by onMediaItemTransition listener
+        controller?.seekToPreviousMediaItem()
     }
 
     fun setSearchQuery(query: String) {
@@ -162,7 +193,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleShuffle() {
         val newShuffle = !_state.value.shuffleEnabled
-        player.shuffleModeEnabled = newShuffle
+        controller?.shuffleModeEnabled = newShuffle
         _state.update { it.copy(shuffleEnabled = newShuffle) }
     }
 
@@ -172,7 +203,7 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
-        player.repeatMode = next
+        controller?.repeatMode = next
         _state.update { it.copy(repeatMode = next) }
     }
 
@@ -195,7 +226,6 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deletePlaylist(name: String) {
         playlistRepo.deletePlaylist(name)
-        val cur = _state.value
         _state.update {
             it.copy(
                 playlists = loadPlaylists(),
@@ -215,25 +245,42 @@ class MusicViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playPlaylist(playlist: PlaylistInfo) {
+        val player = controller ?: return
         val ids = playlist.songIds.toSet()
         val songsInPlaylist = _state.value.songs.filter { it.id in ids }
         if (songsInPlaylist.isEmpty()) return
-        player.clearMediaItems()
-        songsInPlaylist.forEach { player.addMediaItem(MediaItem.fromUri(it.uri)) }
-        player.seekTo(0, 0)
+        activeQueue = songsInPlaylist
+        player.setMediaItems(songsInPlaylist.map { it.toMediaItem() }, 0, 0L)
         player.prepare()
         player.play()
-        _state.update { it.copy(currentSong = songsInPlaylist.first(), isPlaying = true, selectedPlaylist = playlist) }
+        _state.update {
+            it.copy(currentSong = songsInPlaylist.first(), isPlaying = true, selectedPlaylist = playlist)
+        }
     }
 
     fun setSongContextMenu(song: MusicItem?) {
         _state.update { it.copy(songContextMenu = song) }
     }
 
+    private fun MusicItem.toMediaItem(): MediaItem =
+        MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(id.toString())
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .setAlbumTitle(album)
+                    .setArtworkUri(albumArtUri)
+                    .build()
+            )
+            .build()
+
     override fun onCleared() {
         super.onCleared()
         progressJob?.cancel()
-        player.removeListener(playerListener)
-        player.release()
+        controller?.removeListener(playerListener)
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controller = null
     }
 }

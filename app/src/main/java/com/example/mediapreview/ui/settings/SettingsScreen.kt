@@ -1,5 +1,6 @@
 package com.example.mediapreview.ui.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,25 +12,96 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.mediapreview.data.ThemeMode
+import com.example.mediapreview.ui.gallery.ChangePasswordDialog
+import com.example.mediapreview.ui.gallery.EnterPasswordDialog
+import com.example.mediapreview.ui.gallery.GalleryViewModel
+import com.example.mediapreview.util.BiometricHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
+    galleryViewModel: GalleryViewModel,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val galleryState by galleryViewModel.state.collectAsStateWithLifecycle()
+    val lockedFolders = remember(galleryState.lockedFolderNames) {
+        galleryState.lockedFolderNames.sorted()
+    }
+
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showSecurityDialog by remember { mutableStateOf(false) }
+    var folderToUnlock by remember { mutableStateOf<String?>(null) }
+    var folderToChangePassword by remember { mutableStateOf<String?>(null) }
 
     if (showThemeDialog) {
         ThemeModeDialog(
             current = themeMode,
             onSelect = { viewModel.setThemeMode(it); showThemeDialog = false },
             onDismiss = { showThemeDialog = false }
+        )
+    }
+
+    if (showSecurityDialog) {
+        SecurityManagementDialog(
+            lockedFolders = lockedFolders,
+            isBiometricOnly = { galleryViewModel.isBiometricOnly(it) },
+            onUnlockClick = { folderToUnlock = it },
+            onChangePasswordClick = { folderToChangePassword = it },
+            onDismiss = { showSecurityDialog = false }
+        )
+    }
+
+    folderToUnlock?.let { folderName ->
+        val bioOnly = galleryViewModel.isBiometricOnly(folderName)
+        val activity = context as? FragmentActivity
+        EnterPasswordDialog(
+            title = "Mở khóa thư mục",
+            message = "Xác nhận để bỏ khóa vĩnh viễn \"$folderName\".",
+            confirmLabel = "Mở khóa",
+            biometricOnly = bioOnly,
+            onConfirm = { pwd ->
+                val ok = galleryViewModel.permanentlyUnlockFolder(folderName, pwd)
+                if (ok) folderToUnlock = null
+                ok
+            },
+            onBiometricAuth = if (activity != null && BiometricHelper.isAvailable(context)) {
+                {
+                    BiometricHelper.authenticate(
+                        activity = activity,
+                        title = "Mở khóa \"$folderName\"",
+                        subtitle = "Xác thực sinh trắc học để bỏ khóa thư mục",
+                        onSuccess = {
+                            galleryViewModel.permanentlyUnlockFolderWithoutPassword(folderName)
+                            folderToUnlock = null
+                        },
+                        onError = { msg ->
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
+            } else null,
+            onDismiss = { folderToUnlock = null }
+        )
+    }
+
+    folderToChangePassword?.let { folderName ->
+        ChangePasswordDialog(
+            folderName = folderName,
+            onConfirm = { oldPwd, newPwd ->
+                val ok = galleryViewModel.changeFolderPassword(folderName, oldPwd, newPwd)
+                if (ok) folderToChangePassword = null
+                ok
+            },
+            onDismiss = { folderToChangePassword = null }
         )
     }
 
@@ -86,11 +158,16 @@ fun SettingsScreen(
                 )
             }
             item {
+                val lockSubtitle = if (lockedFolders.isEmpty()) {
+                    "Chưa có thư mục nào bị khóa — giữ lâu vào thư mục trong tab Album để khóa"
+                } else {
+                    "${lockedFolders.size} thư mục đang khóa — nhấn để quản lý"
+                }
                 SettingsRow(
                     icon = Icons.Default.Security,
                     title = "Bảo mật",
-                    subtitle = "Khóa thư mục bằng mật khẩu — giữ lâu vào thư mục trong tab Album",
-                    onClick = {}
+                    subtitle = lockSubtitle,
+                    onClick = { showSecurityDialog = true }
                 )
             }
         }
@@ -197,3 +274,81 @@ private fun ThemeModeOption(
     }
 }
 
+
+// ── Security management dialog ───────────────────────────────────────────────
+
+@Composable
+private fun SecurityManagementDialog(
+    lockedFolders: List<String>,
+    isBiometricOnly: (String) -> Boolean,
+    onUnlockClick: (String) -> Unit,
+    onChangePasswordClick: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Default.Security, contentDescription = null) },
+        title = { Text("Quản lý thư mục khóa") },
+        text = {
+            if (lockedFolders.isEmpty()) {
+                Text(
+                    "Chưa có thư mục nào bị khóa.\n\n" +
+                        "Giữ lâu vào một thư mục trong tab Album để đặt mật khẩu hoặc khóa bằng sinh trắc học.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(lockedFolders.size) { index ->
+                        val folder = lockedFolders[index]
+                        val bioOnly = isBiometricOnly(folder)
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (bioOnly) Icons.Default.Fingerprint else Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(folder, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        if (bioOnly) "Sinh trắc học" else "Mật khẩu",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (!bioOnly) {
+                                    IconButton(onClick = { onChangePasswordClick(folder) }) {
+                                        Icon(Icons.Default.Key, contentDescription = "Đổi mật khẩu")
+                                    }
+                                }
+                                IconButton(onClick = { onUnlockClick(folder) }) {
+                                    Icon(Icons.Default.LockOpen, contentDescription = "Bỏ khóa")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Đóng") } },
+    )
+}

@@ -1,12 +1,17 @@
 package com.example.mediapreview.data
 
 import android.content.Context
+import android.content.SharedPreferences
 
 data class CustomAlbumInfo(val name: String, val itemIds: List<Long>)
 
-class CustomAlbumsRepository(private val context: Context) {
+class CustomAlbumsRepository internal constructor(
+    private val prefs: SharedPreferences,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("custom_albums", Context.MODE_PRIVATE)
+    )
 
-    private val prefs = context.getSharedPreferences("custom_albums", Context.MODE_PRIVATE)
     private val NAMES_KEY = "album_names"
 
     fun getAllAlbums(): List<CustomAlbumInfo> {

@@ -11,6 +11,8 @@
     <!-- Needed to enumerate installed apps for the per-app folder-permission UI -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
         android:name=".MediaPreviewApplication"
@@ -44,6 +46,15 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/gallery_widget_info" />
         </receiver>
+
+        <service
+            android:name=".ui.music.MusicPlaybackService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
 
         <!--
             FileProvider: exposes files in Android/data/<pkg>/files/locked/ via
