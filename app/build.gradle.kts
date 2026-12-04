@@ -30,6 +30,10 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    base {
+        archivesName.set("MediaPreview-v${defaultConfig.versionName}")
+    }
+
     signingConfigs {
         if (keystorePropsFile.exists()) {
             create("release") {
