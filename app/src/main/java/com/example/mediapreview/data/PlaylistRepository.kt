@@ -1,12 +1,17 @@
 package com.example.mediapreview.data
 
 import android.content.Context
+import android.content.SharedPreferences
 
 data class PlaylistInfo(val name: String, val songIds: List<Long>)
 
-class PlaylistRepository(private val context: Context) {
+class PlaylistRepository internal constructor(
+    private val prefs: SharedPreferences,
+) {
+    constructor(context: Context) : this(
+        context.getSharedPreferences("playlists", Context.MODE_PRIVATE)
+    )
 
-    private val prefs = context.getSharedPreferences("playlists", Context.MODE_PRIVATE)
     private val NAMES_KEY = "playlist_names"
 
     fun getAllPlaylists(): List<PlaylistInfo> {
@@ -24,8 +29,26 @@ class PlaylistRepository(private val context: Context) {
             ?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet()
 
     fun createPlaylist(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
         val names = (prefs.getStringSet(NAMES_KEY, emptySet()) ?: emptySet()).toMutableSet()
-        if (names.add(name)) prefs.edit().putStringSet(NAMES_KEY, names).apply()
+        if (names.add(trimmed)) prefs.edit().putStringSet(NAMES_KEY, names).apply()
+    }
+
+    fun renamePlaylist(oldName: String, newName: String): Boolean {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed == oldName) return false
+        val names = (prefs.getStringSet(NAMES_KEY, emptySet()) ?: emptySet()).toMutableSet()
+        if (oldName !in names || trimmed in names) return false
+        val ids = getSongIds(oldName)
+        names.remove(oldName)
+        names.add(trimmed)
+        prefs.edit()
+            .putStringSet(NAMES_KEY, names)
+            .putStringSet("pl_$trimmed", ids.map { it.toString() }.toSet())
+            .remove("pl_$oldName")
+            .apply()
+        return true
     }
 
     fun deletePlaylist(name: String) {
@@ -50,4 +73,3 @@ class PlaylistRepository(private val context: Context) {
         prefs.edit().putStringSet("pl_$name", ids.map { it.toString() }.toSet()).apply()
     }
 }
-

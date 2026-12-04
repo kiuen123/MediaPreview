@@ -229,18 +229,18 @@ class NomediaManager(private val context: Context) {
     suspend fun moveToSecureStorage(sourceFolderPath: String, folderName: String): String? =
         withContext(Dispatchers.IO) {
             try {
-                val secureDir = File(
-                    context.getExternalFilesDir("locked"),
-                    sanitizeFolderName(folderName),
-                ).also { it.mkdirs() }
+                val secureDir = VaultStorage.getTargetSecureDir(context, folderName)
 
                 var movedAny = false
                 File(sourceFolderPath).listFiles()
                     ?.filter { it.isFile && it.extension.lowercase() in mediaExtensions }
                     ?.forEach { file ->
                         try {
-                            file.copyTo(File(secureDir, file.name), overwrite = true)
-                            file.delete()
+                            val dst = File(secureDir, file.name)
+                            file.copyTo(dst, overwrite = true)
+                            if (dst.exists() && dst.length() == file.length()) {
+                                file.delete()
+                            }
                             movedAny = true
                         } catch (_: Exception) { /* skip unreadable file, leave it for IS_PENDING */ }
                     }
@@ -260,13 +260,17 @@ class NomediaManager(private val context: Context) {
                 val secureDir = File(secureFolderPath)
                 val destDir   = File(destFolderPath).also { it.mkdirs() }
                 secureDir.listFiles()
-                    ?.filter { it.isFile }
+                    ?.filter { it.isFile && it.name != ".nomedia" }
                     ?.forEach { file ->
                         try {
-                            file.copyTo(File(destDir, file.name), overwrite = true)
-                            file.delete()
+                            val dst = File(destDir, file.name)
+                            file.copyTo(dst, overwrite = true)
+                            if (dst.exists() && dst.length() == file.length()) {
+                                file.delete()
+                            }
                         } catch (_: Exception) { }
                     }
+                secureDir.listFiles()?.forEach { if (it.name == ".nomedia") it.delete() }
                 secureDir.delete() // remove now-empty secure dir
             } catch (_: Exception) { /* best-effort */ }
         }

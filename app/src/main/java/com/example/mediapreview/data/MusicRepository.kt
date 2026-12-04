@@ -6,11 +6,13 @@ import android.net.Uri
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MusicRepository(private val context: Context) {
 
     suspend fun loadAllMusic(): List<MusicItem> = withContext(Dispatchers.IO) {
         val items = mutableListOf<MusicItem>()
+        @Suppress("DEPRECATION")
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
@@ -20,6 +22,8 @@ class MusicRepository(private val context: Context) {
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATE_ADDED,
             MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Audio.Media.DATA,
         )
         context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -36,9 +40,17 @@ class MusicRepository(private val context: Context) {
             val durCol     = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             val dateCol    = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
             val sizeCol    = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            val bucketCol  = cursor.getColumnIndex(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+            @Suppress("DEPRECATION")
+            val dataCol    = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
             while (cursor.moveToNext()) {
                 val id      = cursor.getLong(idCol)
                 val albumId = cursor.getLong(albumIdCol)
+                val bucket  = if (bucketCol >= 0) cursor.getString(bucketCol) ?: "" else ""
+                val data    = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
+                val folder  = bucket.ifBlank {
+                    data.takeIf { it.isNotBlank() }?.let { File(it).parentFile?.name } ?: "Khác"
+                }
                 items += MusicItem(
                     id          = id,
                     uri         = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id),
@@ -49,10 +61,10 @@ class MusicRepository(private val context: Context) {
                     dateAdded   = cursor.getLong(dateCol),
                     fileSize    = cursor.getLong(sizeCol),
                     albumArtUri = Uri.parse("content://media/external/audio/albumart/$albumId"),
+                    folderName  = folder,
                 )
             }
         }
         items
     }
 }
-

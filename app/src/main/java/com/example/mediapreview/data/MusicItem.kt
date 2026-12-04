@@ -12,5 +12,5 @@ data class MusicItem(
     val dateAdded: Long,    // seconds since epoch
     val fileSize: Long,
     val albumArtUri: Uri?,
+    val folderName: String = "",
 )
-

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -16,8 +17,10 @@ import androidx.navigation.navArgument
 import com.example.mediapreview.ui.gallery.GalleryScreen
 import com.example.mediapreview.ui.gallery.GalleryViewModel
 import com.example.mediapreview.ui.music.MusicViewModel
+import com.example.mediapreview.ui.settings.AppUpdateDialogHost
 import com.example.mediapreview.ui.settings.SettingsScreen
 import com.example.mediapreview.ui.settings.SettingsViewModel
+import com.example.mediapreview.ui.tools.StorageToolsScreen
 import com.example.mediapreview.ui.viewer.ImageCropScreen
 import com.example.mediapreview.ui.viewer.MediaPagerScreen
 
@@ -29,6 +32,11 @@ fun AppNavigation() {
     val sharedViewModel: GalleryViewModel = viewModel(viewModelStoreOwner = activity)
     val musicViewModel: MusicViewModel = viewModel(viewModelStoreOwner = activity)
     val settingsViewModel: SettingsViewModel = viewModel(viewModelStoreOwner = activity)
+
+    LaunchedEffect(Unit) {
+        settingsViewModel.checkForUpdateIfDue()
+    }
+    AppUpdateDialogHost(settingsViewModel = settingsViewModel)
 
     NavHost(
         navController = navController,
@@ -44,6 +52,7 @@ fun AppNavigation() {
                 viewModel = sharedViewModel,
                 musicViewModel = musicViewModel,
                 onOpenSettings = { navController.navigate("settings") },
+                onOpenStorageTools = { navController.navigate("storage_tools") },
                 onItemClick = { item ->
                     val mediaItems = sharedViewModel.getCurrentMediaItems()
                     sharedViewModel.setViewerItems(mediaItems)
@@ -81,6 +90,14 @@ fun AppNavigation() {
         composable("settings") {
             SettingsScreen(
                 viewModel = settingsViewModel,
+                galleryViewModel = sharedViewModel,
+                onOpenStorageTools = { navController.navigate("storage_tools") },
+                onBack = { navController.popBackStack() }
+            )
+        }
+
+        composable("storage_tools") {
+            StorageToolsScreen(
                 galleryViewModel = sharedViewModel,
                 onBack = { navController.popBackStack() }
             )

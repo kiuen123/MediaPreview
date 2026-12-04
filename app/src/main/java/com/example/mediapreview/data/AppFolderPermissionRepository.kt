@@ -129,10 +129,7 @@ class AppFolderPermissionRepository(private val context: Context) {
     }
 
     private fun secureDirOf(folderName: String): File =
-        File(context.getExternalFilesDir("locked"), sanitize(folderName))
-
-    private fun sanitize(name: String): String =
-        name.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
+        VaultStorage.getSecureDir(context, folderName)
 
     /**
      * Notifies the system DocumentsUI that our roots have changed

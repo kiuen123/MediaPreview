@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <!--
-        Expose files inside Android/data/com.example.mediapreview/files/locked/
-        so that FileProvider can create content:// URIs for locked-folder files.
-        Other apps can only open a URI if they have been granted permission via
-        Context.grantUriPermission() – the OS enforces this automatically.
+        Expose files inside /Pictures/.MediaPreviewVault/ (persistent across app uninstall)
+        and legacy Android/data/com.example.mediapreview/files/locked/ via FileProvider.
     -->
+    <external-path name="vault_media" path="Pictures/.MediaPreviewVault/" />
     <external-files-path name="locked_media" path="locked/" />
+    <cache-path name="apk_updates" path="updates/" />
 </paths>
 

@@ -339,10 +339,9 @@ fun EnterPasswordDialog(
 private data class InstalledAppInfo(val packageName: String, val label: String)
 
 internal fun buildFileUrisForFolder(context: Context, folderName: String): List<Uri> {
-    val sanitized = folderName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
-    val secureDir = File(context.getExternalFilesDir("locked"), sanitized)
+    val secureDir = com.example.mediapreview.data.VaultStorage.getSecureDir(context, folderName)
     return secureDir.listFiles()
-        ?.filter { it.isFile }
+        ?.filter { it.isFile && it.name != ".nomedia" }
         ?.mapNotNull { file ->
             try {
                 FileProvider.getUriForFile(context, "${context.packageName}.provider", file)

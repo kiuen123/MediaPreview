@@ -219,17 +219,12 @@ class LockedMediaDocumentsProvider : DocumentsProvider() {
         permissionRepo.hasPermission(folderName, callerPkg) ||
                 permissionRepo.getGrantedApps(folderName).isNotEmpty()
 
-    private fun getSecureDir(folderName: String): File {
-        val sanitized = folderName.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
-        return File(ctx.getExternalFilesDir("locked"), sanitized)
-    }
+    private fun getSecureDir(folderName: String): File =
+        VaultStorage.getSecureDir(ctx, folderName)
 
-    /** Path-traversal guard: file must live under our locked directory. */
-    private fun isInSecureStorage(file: File): Boolean {
-        val lockedBase = ctx.getExternalFilesDir("locked") ?: return false
-        return try { file.canonicalPath.startsWith(lockedBase.canonicalPath) }
-        catch (_: Exception) { false }
-    }
+    /** Path-traversal guard: file must live under our vault directory. */
+    private fun isInSecureStorage(file: File): Boolean =
+        VaultStorage.isInAnyVault(ctx, file)
 
     private fun addFileRow(cursor: MatrixCursor, file: File) {
         val mime  = getMimeType(file)

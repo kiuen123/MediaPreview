@@ -14,6 +14,10 @@ data class GalleryItem(
     val fileSize: Long = 0L,    // bytes
     val width: Int = 0,
     val height: Int = 0,
+    val bucketId: Long = 0L,
+    val relativePath: String = "",
+    val dateExpires: Long = 0L, // seconds since epoch (for trashed items)
+    val filePath: String = "",
 ) {
     val isVideo: Boolean get() = mimeType.startsWith("video/")
 
@@ -22,4 +26,9 @@ data class GalleryItem(
 
     val hasResolution: Boolean get() = width > 0 && height > 0
     val resolution: String get() = "$width × $height"
+
+    /** Disambiguated folder key using bucketId when available, falling back to folderName. */
+    val folderKey: String
+        get() = if (bucketId != 0L) "$bucketId:${folderName.ifBlank { "Khác" }}"
+        else folderName.ifBlank { "Khác" }
 }
