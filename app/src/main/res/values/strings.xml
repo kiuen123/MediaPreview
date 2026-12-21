@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Media</string>
+    <string name="widget_open_hint">Nhấn để mở</string>
+    <string name="widget_preview_desc">Ảnh xem trước mới nhất</string>
 </resources>

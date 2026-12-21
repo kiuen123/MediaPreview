@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 
@@ -77,6 +79,7 @@ object MediaAnalyzer {
 
         val hashed = mutableListOf<Pair<GalleryItem, Long>>()
         candidates.forEachIndexed { idx, item ->
+            currentCoroutineContext().ensureActive()
             computeImageDHash(context, item)?.let { h ->
                 hashed += item to h
             }
@@ -90,6 +93,7 @@ object MediaAnalyzer {
         var nextGroupId = 1
 
         for (i in hashed.indices) {
+            currentCoroutineContext().ensureActive()
             if (visited[i]) continue
             val (anchorItem, anchorHash) = hashed[i]
             val cluster = mutableListOf(anchorItem)

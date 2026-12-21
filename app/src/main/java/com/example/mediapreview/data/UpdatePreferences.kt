@@ -15,8 +15,9 @@ class UpdatePreferences internal constructor(
             ?: DEFAULT_GITHUB_REPO
 
     fun setGithubRepo(repo: String) {
-        val cleaned = repo.trim().removePrefix("https://github.com/").trim('/')
-        prefs.edit().putString(KEY_GITHUB_REPO, cleaned.ifBlank { DEFAULT_GITHUB_REPO }).apply()
+        val cleaned = AppUpdateManager.normalizeGithubRepo(repo)
+        val value = if (AppUpdateManager.isValidGithubRepo(cleaned)) cleaned else DEFAULT_GITHUB_REPO
+        prefs.edit().putString(KEY_GITHUB_REPO, value).apply()
     }
 
     fun isAutoCheckEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_CHECK, true)

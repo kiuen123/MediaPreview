@@ -130,21 +130,38 @@ class LockedFoldersRepository internal constructor(
 
     private fun hashPbkdf2(password: String): String {
         val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
-        val derived = derivePbkdf2(password, salt)
-        return "$PBKDF2_PREFIX${salt.toHex()}:${derived.toHex()}"
+        val derived = derivePbkdf2(password, salt, PBKDF2_ITERATIONS)
+        return "$PBKDF2_PREFIX$PBKDF2_ITERATIONS:${salt.toHex()}:${derived.toHex()}"
     }
 
     private fun verifyPbkdf2(password: String, stored: String): Boolean {
         val parts = stored.removePrefix(PBKDF2_PREFIX).split(':')
-        if (parts.size != 2) return false
-        val salt = parts[0].hexToBytes() ?: return false
-        val expected = parts[1].hexToBytes() ?: return false
-        val actual = derivePbkdf2(password, salt)
+        val iterations: Int
+        val saltHex: String
+        val hashHex: String
+        when (parts.size) {
+            // Legacy format: pbkdf2:<salt>:<hash>
+            2 -> {
+                iterations = LEGACY_PBKDF2_ITERATIONS
+                saltHex = parts[0]
+                hashHex = parts[1]
+            }
+            // Current format: pbkdf2:<iterations>:<salt>:<hash>
+            3 -> {
+                iterations = parts[0].toIntOrNull()?.takeIf { it > 0 } ?: return false
+                saltHex = parts[1]
+                hashHex = parts[2]
+            }
+            else -> return false
+        }
+        val salt = saltHex.hexToBytes() ?: return false
+        val expected = hashHex.hexToBytes() ?: return false
+        val actual = derivePbkdf2(password, salt, iterations)
         return MessageDigest.isEqual(actual, expected)
     }
 
-    private fun derivePbkdf2(password: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+    private fun derivePbkdf2(password: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(password.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
             .generateSecret(spec)
             .encoded
@@ -177,8 +194,9 @@ class LockedFoldersRepository internal constructor(
         /** Flag indicating the folder was locked with biometric-only (no user-known password). */
         private const val BIOMETRIC_SUFFIX   = "\u0000biometric"
 
-        private const val PBKDF2_PREFIX     = "pbkdf2:"
-        private const val PBKDF2_ITERATIONS = 10_000
+        private const val PBKDF2_PREFIX            = "pbkdf2:"
+        private const val LEGACY_PBKDF2_ITERATIONS = 10_000
+        private const val PBKDF2_ITERATIONS        = 120_000
         private const val SALT_BYTES        = 16
         private const val KEY_LENGTH_BITS   = 256
     }

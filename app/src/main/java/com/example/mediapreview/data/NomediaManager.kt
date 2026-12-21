@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -150,11 +151,11 @@ class NomediaManager(private val context: Context) {
         val extras = Bundle().apply {
             putString(
                 android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
-                "${MediaStore.MediaColumns.DATA} LIKE ?",
+                "${MediaStore.MediaColumns.DATA} LIKE ? ESCAPE '\\'",
             )
             putStringArray(
                 android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS,
-                arrayOf("$folderPath/%"),
+                arrayOf("${escapeLikePattern(folderPath)}/%"),
             )
             if (!hide) {
                 // When clearing flags we must explicitly include items that have
@@ -172,7 +173,9 @@ class NomediaManager(private val context: Context) {
         )) {
             try {
                 context.contentResolver.update(uri, values, extras)
-            } catch (_: Exception) { /* best-effort */ }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to update MediaStore flags for folder", e)
+            }
         }
     }
 
@@ -236,17 +239,24 @@ class NomediaManager(private val context: Context) {
                     ?.filter { it.isFile && it.extension.lowercase() in mediaExtensions }
                     ?.forEach { file ->
                         try {
-                            val dst = File(secureDir, file.name)
-                            file.copyTo(dst, overwrite = true)
+                            val dst = resolveDestinationFile(secureDir, file)
+                            if (!dst.exists() || dst.length() != file.length()) {
+                                file.copyTo(dst, overwrite = false)
+                            }
                             if (dst.exists() && dst.length() == file.length()) {
                                 file.delete()
+                                movedAny = true
                             }
-                            movedAny = true
-                        } catch (_: Exception) { /* skip unreadable file, leave it for IS_PENDING */ }
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Skipped moving file into vault: ${file.name}", e)
+                        }
                     }
 
                 if (movedAny || secureDir.exists()) secureDir.absolutePath else null
-            } catch (_: Exception) { null }
+            } catch (e: Exception) {
+                Log.w(TAG, "moveToSecureStorage failed for $folderName", e)
+                null
+            }
         }
 
     /**
@@ -254,8 +264,9 @@ class NomediaManager(private val context: Context) {
      * Called when the user permanently unlocks a folder.
      * Cleans up the (now-empty) secure directory afterwards.
      */
-    suspend fun moveFromSecureStorage(secureFolderPath: String, destFolderPath: String) =
+    suspend fun moveFromSecureStorage(secureFolderPath: String, destFolderPath: String): Boolean =
         withContext(Dispatchers.IO) {
+            var allMoved = true
             try {
                 val secureDir = File(secureFolderPath)
                 val destDir   = File(destFolderPath).also { it.mkdirs() }
@@ -263,24 +274,58 @@ class NomediaManager(private val context: Context) {
                     ?.filter { it.isFile && it.name != ".nomedia" }
                     ?.forEach { file ->
                         try {
-                            val dst = File(destDir, file.name)
-                            file.copyTo(dst, overwrite = true)
+                            val dst = resolveDestinationFile(destDir, file)
+                            if (!dst.exists() || dst.length() != file.length()) {
+                                file.copyTo(dst, overwrite = false)
+                            }
                             if (dst.exists() && dst.length() == file.length()) {
                                 file.delete()
+                            } else {
+                                allMoved = false
                             }
-                        } catch (_: Exception) { }
+                        } catch (e: Exception) {
+                            allMoved = false
+                            Log.w(TAG, "Failed restoring file from vault: ${file.name}", e)
+                        }
                     }
-                secureDir.listFiles()?.forEach { if (it.name == ".nomedia") it.delete() }
-                secureDir.delete() // remove now-empty secure dir
-            } catch (_: Exception) { /* best-effort */ }
+                val remaining = secureDir.listFiles()?.filter { it.isFile && it.name != ".nomedia" } ?: emptyList()
+                if (remaining.isEmpty()) {
+                    secureDir.listFiles()?.forEach { if (it.name == ".nomedia") it.delete() }
+                    secureDir.delete() // remove now-empty secure dir
+                } else {
+                    allMoved = false
+                }
+            } catch (e: Exception) {
+                allMoved = false
+                Log.w(TAG, "moveFromSecureStorage failed", e)
+            }
+            allMoved
         }
 
-    /**
-     * Converts a folder name to a safe directory name for use inside
-     * the app-private secure storage path (no path-separator characters, etc.).
-     */
-    private fun sanitizeFolderName(name: String): String =
-        name.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
+    companion object {
+        private const val TAG = "NomediaManager"
+
+        /** Escapes SQLite LIKE wildcards (`\`, `%`, `_`) so folder names match literally. */
+        internal fun escapeLikePattern(path: String): String =
+            path.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+
+        internal fun resolveDestinationFile(dir: File, src: File): File {
+            val candidate = File(dir, src.name)
+            if (!candidate.exists() || candidate.length() == src.length()) return candidate
+            val base = src.nameWithoutExtension
+            val ext = src.extension
+            var counter = 1
+            var next = candidate
+            while (next.exists()) {
+                val fileName = if (ext.isNotEmpty()) "${base}_$counter.$ext" else "${base}_$counter"
+                next = File(dir, fileName)
+                counter++
+            }
+            return next
+        }
+    }
 
     private val mediaExtensions = setOf(
         "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "avif",

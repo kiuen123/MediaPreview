@@ -18,6 +18,15 @@ class FavoritesRepository(context: Context) {
         return current
     }
 
+    fun addFavorites(ids: Set<Long>): Set<Long> {
+        if (ids.isEmpty()) return getFavoriteIds()
+        val current = getFavoriteIds().toMutableSet()
+        if (current.addAll(ids)) {
+            save(current)
+        }
+        return current
+    }
+
     fun removeFavorites(ids: Set<Long>): Set<Long> {
         val current = getFavoriteIds().toMutableSet()
         current.removeAll(ids)

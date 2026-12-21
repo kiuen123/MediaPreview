@@ -14,13 +14,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.example.mediapreview.BuildConfig
 
 @Composable
 fun AppUpdateDialogHost(settingsViewModel: SettingsViewModel) {
     val context = LocalContext.current
-    val updateState by settingsViewModel.updateState.collectAsState()
+    val updateState by settingsViewModel.updateState.collectAsStateWithLifecycle()
 
     // Automatically launch installer once APK finishes downloading if permission is already granted
     LaunchedEffect(updateState.downloadedApk, updateState.needsInstallPermission) {
@@ -68,9 +69,11 @@ fun AppUpdateDialogHost(settingsViewModel: SettingsViewModel) {
         return
     }
 
+    val isBusy = updateState.isDownloading || updateState.isVerifying
+
     AlertDialog(
         onDismissRequest = {
-            if (!updateState.isDownloading) settingsViewModel.dismissUpdateDialog()
+            if (!isBusy) settingsViewModel.dismissUpdateDialog()
         },
         icon = { Icon(Icons.Default.SystemUpdate, null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("Có bản cập nhật mới") },
@@ -117,17 +120,35 @@ fun AppUpdateDialogHost(settingsViewModel: SettingsViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (updateState.isVerifying) {
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Đang xác minh tính toàn vẹn và chữ ký APK...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                updateState.downloadError?.let { err ->
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        err,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {
-            if (!updateState.isDownloading) {
+            if (!isBusy) {
                 Button(onClick = { settingsViewModel.startDownloadAndInstall(info) }) {
-                    Text("Cập nhật ngay")
+                    Text(if (updateState.downloadError != null) "Thử lại" else "Cập nhật ngay")
                 }
             }
         },
         dismissButton = {
-            if (!updateState.isDownloading) {
+            if (!isBusy) {
                 Row {
                     TextButton(onClick = { settingsViewModel.skipUpdate(info.tagName) }) {
                         Text("Bỏ qua bản này")

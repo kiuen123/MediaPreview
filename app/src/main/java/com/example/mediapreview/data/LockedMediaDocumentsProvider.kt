@@ -131,7 +131,10 @@ class LockedMediaDocumentsProvider : DocumentsProvider() {
             }
             documentId.startsWith(FILE_PREFIX) -> {
                 val file = File(documentId.removePrefix(FILE_PREFIX))
-                if (file.exists()) addFileRow(result, file)
+                val caller = callingPackage ?: ""
+                if (file.exists() && isInSecureStorage(file) && isFileAccessible(file, caller)) {
+                    addFileRow(result, file)
+                }
             }
         }
         return result
@@ -186,7 +189,8 @@ class LockedMediaDocumentsProvider : DocumentsProvider() {
     ): ParcelFileDescriptor? {
         if (!documentId.startsWith(FILE_PREFIX)) return null
         val file = File(documentId.removePrefix(FILE_PREFIX))
-        if (!file.exists() || !isInSecureStorage(file)) return null
+        val caller = callingPackage ?: ""
+        if (!file.exists() || !isInSecureStorage(file) || !isFileAccessible(file, caller)) return null
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
 
@@ -198,7 +202,8 @@ class LockedMediaDocumentsProvider : DocumentsProvider() {
     ): AssetFileDescriptor? {
         if (!documentId.startsWith(FILE_PREFIX)) return null
         val file = File(documentId.removePrefix(FILE_PREFIX))
-        if (!file.exists() || !isInSecureStorage(file)) return null
+        val caller = callingPackage ?: ""
+        if (!file.exists() || !isInSecureStorage(file) || !isFileAccessible(file, caller)) return null
         val mime = getMimeType(file)
         if (!mime.startsWith("image/") && !mime.startsWith("video/")) return null
         return AssetFileDescriptor(
@@ -212,12 +217,34 @@ class LockedMediaDocumentsProvider : DocumentsProvider() {
     /**
      * A folder is accessible when:
      *  a) The direct caller was explicitly granted access, OR
-     *  b) The folder has at least one granted app (covers the DocumentsUI
-     *     intermediary case on Android 11+).
+     *  b) The system DocumentsUI picker is acting as intermediary on Android 11+
+     *     and the folder has at least one granted app.
      */
     private fun isAccessible(folderName: String, callerPkg: String): Boolean =
         permissionRepo.hasPermission(folderName, callerPkg) ||
-                permissionRepo.getGrantedApps(folderName).isNotEmpty()
+            (isDocumentsUi(callerPkg) && permissionRepo.getGrantedApps(folderName).isNotEmpty())
+
+    private fun isDocumentsUi(callerPkg: String): Boolean =
+        callerPkg == "com.android.documentsui" ||
+            callerPkg == "com.google.android.documentsui" ||
+            callerPkg == ctx.packageName
+
+    private fun isFileAccessible(file: File, callerPkg: String): Boolean {
+        val canonicalFile = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            return false
+        }
+        val owningFolder = lockedFoldersRepo.getLockedFolders().firstOrNull { folderName ->
+            val folderDir = try {
+                getSecureDir(folderName).canonicalPath
+            } catch (_: Exception) {
+                return@firstOrNull false
+            }
+            canonicalFile.startsWith(folderDir + File.separator)
+        } ?: return false
+        return isAccessible(owningFolder, callerPkg)
+    }
 
     private fun getSecureDir(folderName: String): File =
         VaultStorage.getSecureDir(ctx, folderName)

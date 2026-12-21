@@ -82,8 +82,9 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.setGithubRepo(repoInput)
-                    showRepoEditDialog = false
+                    if (viewModel.setGithubRepo(repoInput)) {
+                        showRepoEditDialog = false
+                    }
                 }) { Text("Lưu") }
             },
             dismissButton = {

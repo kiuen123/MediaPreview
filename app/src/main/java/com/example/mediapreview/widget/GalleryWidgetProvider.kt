@@ -4,11 +4,15 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.provider.MediaStore
+import android.util.Size
 import android.widget.RemoteViews
 import com.example.mediapreview.MainActivity
 import com.example.mediapreview.R
+import java.util.concurrent.Executors
 
 class GalleryWidgetProvider : AppWidgetProvider() {
 
@@ -17,16 +21,27 @@ class GalleryWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        appWidgetIds.forEach { id ->
-            updateWidget(context, appWidgetManager, id)
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        val idsCopy = appWidgetIds.copyOf()
+        executor.execute {
+            try {
+                idsCopy.forEach { id ->
+                    updateWidget(appContext, appWidgetManager, id)
+                }
+            } finally {
+                pendingResult.finish()
+            }
         }
     }
 
     companion object {
+        private val executor = Executors.newSingleThreadExecutor()
+
         fun updateWidget(context: Context, manager: AppWidgetManager, widgetId: Int) {
             val views = RemoteViews(context.packageName, R.layout.widget_gallery)
 
-            // Click on widget → open app
+            // Click on widget -> open app
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -37,36 +52,41 @@ class GalleryWidgetProvider : AppWidgetProvider() {
             views.setOnClickPendingIntent(R.id.widget_preview_image, pendingIntent)
             views.setOnClickPendingIntent(R.id.widget_title, pendingIntent)
 
-            // Load latest photo thumbnail from MediaStore
+            // Load downsampled thumbnail off the main thread to avoid OOM / TransactionTooLargeException
             try {
                 val cursor = context.contentResolver.query(
-                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    arrayOf(android.provider.MediaStore.Images.Media._ID),
+                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Images.Media._ID),
                     null, null,
-                    "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC"
+                    "${MediaStore.Images.Media.DATE_ADDED} DESC"
                 )
                 cursor?.use {
                     if (it.moveToFirst()) {
                         val id = it.getLong(0)
-                        val uri = android.content.ContentUris.withAppendedId(
-                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id
+                        val uri = ContentUris.withAppendedId(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id
                         )
-                        views.setImageViewUri(R.id.widget_preview_image, uri)
+                        val bitmap = context.contentResolver.loadThumbnail(uri, Size(512, 512), null)
+                        views.setImageViewBitmap(R.id.widget_preview_image, bitmap)
                     }
                 }
             } catch (_: Exception) {
-                // Fallback to launcher icon
+                // Fallback to default layout drawable
             }
 
             manager.updateAppWidget(widgetId, views)
         }
 
         fun refreshAll(context: Context) {
-            val manager = AppWidgetManager.getInstance(context)
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext)
             val ids = manager.getAppWidgetIds(
-                ComponentName(context, GalleryWidgetProvider::class.java)
+                ComponentName(appContext, GalleryWidgetProvider::class.java)
             )
-            ids.forEach { updateWidget(context, manager, it) }
+            if (ids.isEmpty()) return
+            executor.execute {
+                ids.forEach { updateWidget(appContext, manager, it) }
+            }
         }
     }
 }

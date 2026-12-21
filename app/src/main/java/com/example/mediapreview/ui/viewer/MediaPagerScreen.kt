@@ -61,6 +61,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -75,6 +78,7 @@ import com.example.mediapreview.ui.gallery.GalleryViewModel
 import com.example.mediapreview.ui.gallery.MoveOrCopyDestinationDialog
 import com.example.mediapreview.ui.gallery.RenameFileDialog
 import com.example.mediapreview.ui.gallery.formatDuration
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -282,12 +286,12 @@ fun MediaPagerScreen(
                     scaleY = contentScale
                 }
         ) { page ->
-            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
             val item = items.getOrNull(page) ?: return@HorizontalPager
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
+                        val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction).absoluteValue
                         val fraction = pageOffset.coerceIn(0f, 1f)
                         scaleX = 1f - fraction * 0.08f
                         scaleY = 1f - fraction * 0.08f
@@ -724,14 +728,17 @@ private fun VideoPage(
     onToggleBars: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var isPlaying by remember(uri) { mutableStateOf(autoPlay && isCurrentPage) }
     var isMuted by remember(uri) { mutableStateOf(muteByDefault) }
     var playbackSpeed by remember(uri) { mutableFloatStateOf(1f) }
     var positionMs by remember(uri) { mutableLongStateOf(0L) }
     var durationMs by remember(uri) { mutableLongStateOf(0L) }
+    var scrubFraction by remember(uri) { mutableStateOf<Float?>(null) }
     var containerWidth by remember { mutableIntStateOf(0) }
     var seekIndicator by remember { mutableStateOf<String?>(null) }
+    var seekIndicatorJob by remember { mutableStateOf<Job?>(null) }
 
     val exoPlayer = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
@@ -740,6 +747,16 @@ private fun VideoPage(
             volume = if (muteByDefault) 0f else 1f
             playWhenReady = autoPlay && isCurrentPage
         }
+    }
+
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(exoPlayer) {
@@ -755,6 +772,7 @@ private fun VideoPage(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            seekIndicatorJob?.cancel()
             exoPlayer.removeListener(listener)
             exoPlayer.stop()
             exoPlayer.release()
@@ -765,8 +783,8 @@ private fun VideoPage(
         if (!isCurrentPage) exoPlayer.pause()
     }
 
-    LaunchedEffect(isPlaying) {
-        while (isPlaying) {
+    LaunchedEffect(isPlaying, scrubFraction) {
+        while (isPlaying && scrubFraction == null) {
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             val dur = exoPlayer.duration
             if (dur > 0) durationMs = dur
@@ -790,7 +808,8 @@ private fun VideoPage(
                         exoPlayer.seekTo(target)
                         positionMs = target
                         seekIndicator = if (isLeft) "« 10s" else "10s »"
-                        scope.launch {
+                        seekIndicatorJob?.cancel()
+                        seekIndicatorJob = scope.launch {
                             delay(650)
                             seekIndicator = null
                         }
@@ -868,16 +887,23 @@ private fun VideoPage(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val displayPosMs = scrubFraction?.let { (it * durationMs).toLong() } ?: positionMs
                     Text(
-                        formatDuration(positionMs),
+                        formatDuration(displayPosMs),
                         color = Color.White,
                         fontSize = 11.sp,
                     )
                     Slider(
-                        value = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
+                        value = scrubFraction
+                            ?: if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
                         onValueChange = { frac ->
-                            val target = (frac * durationMs).toLong()
+                            scrubFraction = frac.coerceIn(0f, 1f)
+                        },
+                        onValueChangeFinished = {
+                            val frac = scrubFraction ?: return@Slider
+                            val target = (frac * durationMs).toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
                             positionMs = target
+                            scrubFraction = null
                             exoPlayer.seekTo(target)
                         },
                         colors = SliderDefaults.colors(

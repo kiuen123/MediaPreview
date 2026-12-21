@@ -144,12 +144,23 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     val events: SharedFlow<GalleryEvent> = _events
 
     private var debounceJob: Job? = null
+    private var rebuildJob: Job? = null
+    @Volatile
+    private var ignoreObserverUntilMs: Long = 0L
+    @Volatile
+    private var didEnforceHiddenFolders: Boolean = false
+
+    private fun suppressObserverTemporarily(durationMs: Long = 2500L) {
+        ignoreObserverUntilMs = System.currentTimeMillis() + durationMs
+    }
 
     private val mediaObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (System.currentTimeMillis() < ignoreObserverUntilMs) return
             debounceJob?.cancel()
             debounceJob = viewModelScope.launch {
                 delay(800)
+                if (System.currentTimeMillis() < ignoreObserverUntilMs) return@launch
                 loadMedia(forceLoading = false)
             }
         }
@@ -168,20 +179,24 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        rebuildJob?.cancel()
+        debounceJob?.cancel()
         getApplication<Application>().contentResolver.unregisterContentObserver(mediaObserver)
     }
 
     // ── Public API ─────────────────────────────────────────────────────────
 
-    fun loadMedia(forceLoading: Boolean = false) {
+    fun loadMedia(forceLoading: Boolean = false, preserveError: Boolean = false) {
         val shouldShowSpinner = forceLoading || _state.value.rawAllMedia.isEmpty()
         if (shouldShowSpinner) {
-            _state.update { it.copy(isLoading = true, error = null) }
+            _state.update { it.copy(isLoading = true, error = if (preserveError) it.error else null) }
         }
         viewModelScope.launch {
             try {
                 val locked = lockedFoldersRepo.getLockedFolders()
-                if (locked.isNotEmpty() && nomediaManager.hasPermission()) {
+                if ((forceLoading || !didEnforceHiddenFolders) && locked.isNotEmpty() && nomediaManager.hasPermission()) {
+                    didEnforceHiddenFolders = true
+                    suppressObserverTemporarily(3000L)
                     withContext(Dispatchers.IO) {
                         locked.forEach { folderName ->
                             val path = lockedFoldersRepo.getFolderPath(folderName)
@@ -206,6 +221,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                     favoriteIds = cur.favoriteIds,
                     lockedFolderNames = locked,
                     preserveSelection = true,
+                    preserveError = preserveError,
                 )
             } catch (e: Exception) {
                 _state.update { it.copy(isLoading = false, error = e.message) }
@@ -653,41 +669,37 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     // ── Folder lock ────────────────────────────────────────────────────────
 
     fun lockFolder(folderName: String, password: String) {
-        viewModelScope.launch {
-            val folderPath = withContext(Dispatchers.IO) { nomediaManager.getFolderPath(folderName) }
-            val itemCount = _state.value.rawAllMedia.count { it.folderName.ifBlank { "Khác" } == folderName }
+        performLockFolder(folderName) { folderPath, itemCount ->
             lockedFoldersRepo.lockFolder(folderName, password, folderPath, itemCount)
-            val locked = lockedFoldersRepo.getLockedFolders()
-            val cur = _state.value
-            rebuild(
-                raw = cur.rawAllMedia,
-                filter = cur.mediaFilter,
-                mode = cur.displayMode,
-                selectedFolder = cur.selectedFolder,
-                selectedBucketId = cur.selectedBucketId,
-                tab = cur.navigationTab,
-                searchQuery = cur.searchQuery,
-                favoriteIds = cur.favoriteIds,
-                lockedFolderNames = locked,
-            )
-            if (folderPath != null && nomediaManager.hasPermission()) {
-                withContext(Dispatchers.IO) {
-                    val securePath = nomediaManager.moveToSecureStorage(folderPath, folderName)
-                    if (securePath != null) lockedFoldersRepo.saveSecurePath(folderName, securePath)
-                    nomediaManager.createNomedia(folderPath)
-                    nomediaManager.hideFromMediaStore(folderPath)
-                    nomediaManager.scanFolderAfterNomedia(folderPath)
-                }
-                loadMedia(forceLoading = false)
-            }
         }
     }
 
     fun lockFolderWithBiometric(folderName: String) {
+        performLockFolder(folderName) { folderPath, itemCount ->
+            lockedFoldersRepo.lockFolderBiometric(folderName, folderPath, itemCount)
+        }
+    }
+
+    private fun performLockFolder(
+        folderName: String,
+        persistLock: (folderPath: String?, itemCount: Int) -> Unit,
+    ) {
         viewModelScope.launch {
             val folderPath = withContext(Dispatchers.IO) { nomediaManager.getFolderPath(folderName) }
             val itemCount = _state.value.rawAllMedia.count { it.folderName.ifBlank { "Khác" } == folderName }
-            lockedFoldersRepo.lockFolderBiometric(folderName, folderPath, itemCount)
+            var securePath: String? = null
+            if (folderPath != null && nomediaManager.hasPermission()) {
+                suppressObserverTemporarily(4000L)
+                securePath = withContext(Dispatchers.IO) {
+                    val movedPath = nomediaManager.moveToSecureStorage(folderPath, folderName)
+                    nomediaManager.createNomedia(folderPath)
+                    nomediaManager.hideFromMediaStore(folderPath)
+                    nomediaManager.scanFolderAfterNomedia(folderPath)
+                    movedPath
+                }
+            }
+            persistLock(folderPath, itemCount)
+            if (securePath != null) lockedFoldersRepo.saveSecurePath(folderName, securePath)
             val locked = lockedFoldersRepo.getLockedFolders()
             val cur = _state.value
             rebuild(
@@ -702,13 +714,6 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 lockedFolderNames = locked,
             )
             if (folderPath != null && nomediaManager.hasPermission()) {
-                withContext(Dispatchers.IO) {
-                    val securePath = nomediaManager.moveToSecureStorage(folderPath, folderName)
-                    if (securePath != null) lockedFoldersRepo.saveSecurePath(folderName, securePath)
-                    nomediaManager.createNomedia(folderPath)
-                    nomediaManager.hideFromMediaStore(folderPath)
-                    nomediaManager.scanFolderAfterNomedia(folderPath)
-                }
                 loadMedia(forceLoading = false)
             }
         }
@@ -722,57 +727,58 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun permanentlyUnlockFolder(folderName: String, password: String): Boolean {
         if (!lockedFoldersRepo.verifyPassword(folderName, password)) return false
-        val folderPath = lockedFoldersRepo.getFolderPath(folderName)
-        val securePath = lockedFoldersRepo.getSecurePath(folderName)
-        lockedFoldersRepo.unlockFolder(folderName)
-        appPermissionRepo.revokeAllForFolder(folderName)
-        val locked = lockedFoldersRepo.getLockedFolders()
-        val cur = _state.value
-        rebuild(
-            raw = cur.rawAllMedia,
-            filter = cur.mediaFilter,
-            mode = cur.displayMode,
-            selectedFolder = cur.selectedFolder,
-            selectedBucketId = cur.selectedBucketId,
-            tab = cur.navigationTab,
-            searchQuery = cur.searchQuery,
-            favoriteIds = cur.favoriteIds,
-            lockedFolderNames = locked,
-        )
-        viewModelScope.launch(Dispatchers.IO) {
-            if (nomediaManager.hasPermission()) {
-                if (securePath != null && folderPath != null) nomediaManager.moveFromSecureStorage(securePath, folderPath)
-                if (folderPath != null) { nomediaManager.deleteNomedia(folderPath); nomediaManager.unhideFromMediaStore(folderPath) }
-            }
-            withContext(Dispatchers.Main) { loadMedia(forceLoading = false) }
-        }
+        performPermanentUnlock(folderName)
         return true
     }
 
     fun permanentlyUnlockFolderWithoutPassword(folderName: String) {
+        performPermanentUnlock(folderName)
+    }
+
+    private fun performPermanentUnlock(folderName: String) {
         val folderPath = lockedFoldersRepo.getFolderPath(folderName)
         val securePath = lockedFoldersRepo.getSecurePath(folderName)
-        lockedFoldersRepo.unlockFolder(folderName)
-        appPermissionRepo.revokeAllForFolder(folderName)
-        val locked = lockedFoldersRepo.getLockedFolders()
-        val cur = _state.value
-        rebuild(
-            raw = cur.rawAllMedia,
-            filter = cur.mediaFilter,
-            mode = cur.displayMode,
-            selectedFolder = cur.selectedFolder,
-            selectedBucketId = cur.selectedBucketId,
-            tab = cur.navigationTab,
-            searchQuery = cur.searchQuery,
-            favoriteIds = cur.favoriteIds,
-            lockedFolderNames = locked,
-        )
-        viewModelScope.launch(Dispatchers.IO) {
+            ?: VaultStorage.getSecureDir(getApplication(), folderName).absolutePath
+        viewModelScope.launch {
+            var restoredOk = true
             if (nomediaManager.hasPermission()) {
-                if (securePath != null && folderPath != null) nomediaManager.moveFromSecureStorage(securePath, folderPath)
-                if (folderPath != null) { nomediaManager.deleteNomedia(folderPath); nomediaManager.unhideFromMediaStore(folderPath) }
+                suppressObserverTemporarily(4000L)
+                restoredOk = withContext(Dispatchers.IO) {
+                    var moved = true
+                    if (folderPath != null && File(securePath).exists()) {
+                        moved = nomediaManager.moveFromSecureStorage(securePath, folderPath)
+                    }
+                    if (folderPath != null) {
+                        nomediaManager.deleteNomedia(folderPath)
+                        nomediaManager.unhideFromMediaStore(folderPath)
+                    }
+                    moved
+                }
             }
-            withContext(Dispatchers.Main) { loadMedia(forceLoading = false) }
+            // Only remove lock record & permissions if files were successfully restored (avoids losing vault path on failure)
+            if (restoredOk) {
+                lockedFoldersRepo.unlockFolder(folderName)
+                appPermissionRepo.revokeAllForFolder(folderName)
+            } else {
+                _state.update {
+                    it.copy(error = "Chưa khôi phục hết tệp từ kho bảo mật \"$folderName\". Vui lòng thử lại.")
+                }
+            }
+            val locked = lockedFoldersRepo.getLockedFolders()
+            val cur = _state.value
+            rebuild(
+                raw = cur.rawAllMedia,
+                filter = cur.mediaFilter,
+                mode = cur.displayMode,
+                selectedFolder = cur.selectedFolder,
+                selectedBucketId = cur.selectedBucketId,
+                tab = cur.navigationTab,
+                searchQuery = cur.searchQuery,
+                favoriteIds = cur.favoriteIds,
+                lockedFolderNames = locked,
+                preserveError = !restoredOk,
+            )
+            loadMedia(forceLoading = false, preserveError = !restoredOk)
         }
     }
 
@@ -921,9 +927,8 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
 
     fun addSelectedToFavorites() {
         val ids = _state.value.selectedIds
-        val favs = _state.value.favoriteIds.toMutableSet()
-        ids.forEach { id -> if (id !in favs) { favoritesRepo.toggleFavorite(id); favs.add(id) } }
-        _state.update { it.copy(favoriteIds = favs.toSet()) }
+        val updatedFavs = favoritesRepo.addFavorites(ids)
+        _state.update { it.copy(favoriteIds = updatedFavs) }
         clearSelection()
     }
 
@@ -1007,92 +1012,20 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         lockedFolderNames: Set<String>,
         pinnedFolderNames: Set<String> = _state.value.pinnedFolderNames,
         preserveSelection: Boolean = false,
+        preserveError: Boolean = false,
     ) {
-        val lockedFsItems = _state.value.lockedFolderFileItems
-        val customAlbums = customAlbumsRepo.getAllAlbums()
-        val selectedCustomAlbum = _state.value.selectedCustomAlbum
-        val albumSortOrder = _state.value.albumSortOrder
+        val snapshot = _state.value
+        val lockedFsItems = snapshot.lockedFolderFileItems
+        val selectedCustomAlbum = snapshot.selectedCustomAlbum
+        val albumSortOrder = snapshot.albumSortOrder
+        val trashedSnapshot = snapshot.trashedMedia
+        val wasSelectionMode = snapshot.selectionMode
+        val snapshotSelectedIds = snapshot.selectedIds
 
-        var filtered = when (tab) {
-            NavigationTab.ALBUMS -> raw
-            else -> when (filter) {
-                MediaTypeFilter.ALL    -> raw
-                MediaTypeFilter.IMAGES -> raw.filter { !it.isVideo }
-                MediaTypeFilter.VIDEOS -> raw.filter { it.isVideo }
-            }
-        }
-        if (searchQuery.isNotBlank()) {
-            val q = searchQuery.trim().lowercase()
-            filtered = filtered.filter { it.name.lowercase().contains(q) || it.folderName.lowercase().contains(q) }
-        }
-
-        var displayItems: List<GalleryListItem> = when (tab) {
-            NavigationTab.FAVORITES -> {
-                val favs = filtered.filter { it.id in favoriteIds && it.folderName !in lockedFolderNames }
-                    .sortedByDescending { it.effectiveTimeMs }
-                when (mode) {
-                    DisplayMode.DATE  -> groupByDate(favs, DateGrouping.DAY)
-                    DisplayMode.MONTH -> groupByDate(favs, DateGrouping.MONTH)
-                    DisplayMode.YEAR  -> groupByDate(favs, DateGrouping.YEAR)
-                    else -> favs.map { GalleryListItem.Media(it) }
-                }
-            }
-            NavigationTab.ALBUMS -> {
-                when {
-                    selectedCustomAlbum != null -> {
-                        val ids = customAlbums.find { it.name == selectedCustomAlbum }?.itemIds?.toSet() ?: emptySet()
-                        val q = searchQuery.trim().lowercase()
-                        raw.filter { it.id in ids && (q.isBlank() || it.name.lowercase().contains(q)) }
-                            .sortedByDescending { it.effectiveTimeMs }.map { GalleryListItem.Media(it) }
-                    }
-                    else -> groupByFolder(
-                        filtered, selectedFolder, selectedBucketId, lockedFolderNames,
-                        pinnedFolderNames, customAlbums, albumSortOrder,
-                    )
-                }
-            }
-            NavigationTab.PHOTOS -> when (mode) {
-                DisplayMode.FLAT -> {
-                    val items = if (selectedFolder == null) filtered.filter { it.folderName !in lockedFolderNames }
-                    else filtered
-                    items.sortedByDescending { it.effectiveTimeMs }.map { GalleryListItem.Media(it) }
-                }
-                DisplayMode.DATE  -> groupByDate(filtered.filter { it.folderName !in lockedFolderNames }, DateGrouping.DAY)
-                DisplayMode.MONTH -> groupByDate(filtered.filter { it.folderName !in lockedFolderNames }, DateGrouping.MONTH)
-                DisplayMode.YEAR  -> groupByDate(filtered.filter { it.folderName !in lockedFolderNames }, DateGrouping.YEAR)
-                DisplayMode.FOLDER -> groupByFolder(
-                    filtered, selectedFolder, selectedBucketId, lockedFolderNames,
-                    pinnedFolderNames, customAlbums, albumSortOrder,
-                )
-            }
-            NavigationTab.MUSIC -> emptyList()
-            NavigationTab.TRASH -> {
-                val q = searchQuery.trim().lowercase()
-                val trashed = _state.value.trashedMedia
-                val visible = if (q.isBlank()) trashed else trashed.filter { it.name.lowercase().contains(q) }
-                visible.map { GalleryListItem.Media(it) }
-            }
-        }
-
-        if (selectedFolder != null && selectedFolder in lockedFolderNames
-            && displayItems.none { it is GalleryListItem.Media } && lockedFsItems.isNotEmpty()
-        ) {
-            val q = searchQuery.trim().lowercase()
-            val visible = if (searchQuery.isNotBlank()) lockedFsItems.filter { it.name.lowercase().contains(q) }
-            else lockedFsItems
-            displayItems = visible.sortedByDescending { it.effectiveTimeMs }.map { GalleryListItem.Media(it) }
-        }
-
-        val validIds = if (preserveSelection && _state.value.selectionMode) {
-            val existingIds = displayItems.filterIsInstance<GalleryListItem.Media>().map { it.item.id }.toSet()
-            _state.value.selectedIds.filter { it in existingIds }.toSet()
-        } else emptySet()
-
+        // Update lightweight metadata synchronously so text inputs & top bars stay responsive
         _state.update { prev ->
             prev.copy(
                 rawAllMedia           = raw,
-                displayItems          = displayItems,
-                isLoading             = false,
                 mediaFilter           = filter,
                 displayMode           = mode,
                 selectedFolder        = selectedFolder,
@@ -1102,12 +1035,102 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
                 favoriteIds           = favoriteIds,
                 lockedFolderNames     = lockedFolderNames,
                 pinnedFolderNames     = pinnedFolderNames,
-                selectionMode         = preserveSelection && prev.selectionMode && validIds.isNotEmpty(),
-                selectedIds           = validIds,
-                error                 = null,
-                customAlbums          = customAlbums,
                 lockedFolderFileItems = if (selectedFolder == null) emptyList() else lockedFsItems,
             )
+        }
+
+        rebuildJob?.cancel()
+        rebuildJob = viewModelScope.launch {
+            val (customAlbums, displayItems, validIds) = withContext(Dispatchers.Default) {
+                val albums = customAlbumsRepo.getAllAlbums()
+                var filtered = when (tab) {
+                    NavigationTab.ALBUMS -> raw
+                    else -> when (filter) {
+                        MediaTypeFilter.ALL    -> raw
+                        MediaTypeFilter.IMAGES -> raw.filter { !it.isVideo }
+                        MediaTypeFilter.VIDEOS -> raw.filter { it.isVideo }
+                    }
+                }
+                if (searchQuery.isNotBlank()) {
+                    val q = searchQuery.trim().lowercase()
+                    filtered = filtered.filter { it.name.lowercase().contains(q) || it.folderName.lowercase().contains(q) }
+                }
+
+                var items: List<GalleryListItem> = when (tab) {
+                    NavigationTab.FAVORITES -> {
+                        val favs = filtered.filter { it.id in favoriteIds && it.folderName !in lockedFolderNames }
+                            .sortedByDescending { it.effectiveTimeMs }
+                        when (mode) {
+                            DisplayMode.DATE  -> groupByDate(favs, DateGrouping.DAY)
+                            DisplayMode.MONTH -> groupByDate(favs, DateGrouping.MONTH)
+                            DisplayMode.YEAR  -> groupByDate(favs, DateGrouping.YEAR)
+                            else -> favs.map { GalleryListItem.Media(it) }
+                        }
+                    }
+                    NavigationTab.ALBUMS -> {
+                        when {
+                            selectedCustomAlbum != null -> {
+                                val ids = albums.find { it.name == selectedCustomAlbum }?.itemIds?.toSet() ?: emptySet()
+                                val q = searchQuery.trim().lowercase()
+                                raw.filter { it.id in ids && (q.isBlank() || it.name.lowercase().contains(q)) }
+                                    .sortedByDescending { it.effectiveTimeMs }.map { GalleryListItem.Media(it) }
+                            }
+                            else -> groupByFolder(
+                                filtered, selectedFolder, selectedBucketId, lockedFolderNames,
+                                pinnedFolderNames, albums, albumSortOrder,
+                            )
+                        }
+                    }
+                    NavigationTab.PHOTOS -> when (mode) {
+                        DisplayMode.FLAT -> {
+                            val list = if (selectedFolder == null) filtered.filter { it.folderName !in lockedFolderNames }
+                            else filtered
+                            list.sortedByDescending { it.effectiveTimeMs }.map { GalleryListItem.Media(it) }
+                        }
+                        DisplayMode.DATE  -> groupByDate(filtered.filter { it.folderName !in lockedFolderNames }, DateGrouping.DAY)
+                        DisplayMode.MONTH -> groupByDate(filtered.filter { it.folderName !in lockedFolderNames }, DateGrouping.MONTH)
+                        DisplayMode.YEAR  -> groupByDate(filtered.filter { it.folderName !in lockedFolderNames }, DateGrouping.YEAR)
+                        DisplayMode.FOLDER -> groupByFolder(
+                            filtered, selectedFolder, selectedBucketId, lockedFolderNames,
+                            pinnedFolderNames, albums, albumSortOrder,
+                        )
+                    }
+                    NavigationTab.MUSIC -> emptyList()
+                    NavigationTab.TRASH -> {
+                        val q = searchQuery.trim().lowercase()
+                        val visible = if (q.isBlank()) trashedSnapshot
+                        else trashedSnapshot.filter { it.name.lowercase().contains(q) }
+                        visible.map { GalleryListItem.Media(it) }
+                    }
+                }
+
+                if (selectedFolder != null && selectedFolder in lockedFolderNames
+                    && items.none { it is GalleryListItem.Media } && lockedFsItems.isNotEmpty()
+                ) {
+                    val q = searchQuery.trim().lowercase()
+                    val visible = if (searchQuery.isNotBlank()) lockedFsItems.filter { it.name.lowercase().contains(q) }
+                    else lockedFsItems
+                    items = visible.sortedByDescending { it.effectiveTimeMs }.map { GalleryListItem.Media(it) }
+                }
+
+                val keptSelection = if (preserveSelection && wasSelectionMode) {
+                    val existingIds = items.filterIsInstance<GalleryListItem.Media>().map { it.item.id }.toSet()
+                    snapshotSelectedIds.filter { it in existingIds }.toSet()
+                } else emptySet()
+
+                Triple(albums, items, keptSelection)
+            }
+
+            _state.update { prev ->
+                prev.copy(
+                    displayItems  = displayItems,
+                    isLoading     = false,
+                    selectionMode = preserveSelection && prev.selectionMode && validIds.isNotEmpty(),
+                    selectedIds   = validIds,
+                    error         = if (preserveError) prev.error else null,
+                    customAlbums  = customAlbums,
+                )
+            }
         }
     }
 

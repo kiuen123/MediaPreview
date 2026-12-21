@@ -21,12 +21,14 @@ import java.io.File
 data class AppUpdateUiState(
     val isChecking: Boolean = false,
     val isDownloading: Boolean = false,
+    val isVerifying: Boolean = false,
     val downloadProgress: Float = 0f,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = 0L,
     val availableUpdate: AppUpdateInfo? = null,
     val downloadedApk: File? = null,
     val needsInstallPermission: Boolean = false,
+    val downloadError: String? = null,
     val statusMessage: String? = null,
     val autoCheckEnabled: Boolean = true,
     val githubRepo: String = UpdatePreferences.DEFAULT_GITHUB_REPO,
@@ -77,21 +79,31 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         _updateState.update { it.copy(autoCheckEnabled = enabled) }
     }
 
-    fun setGithubRepo(repo: String) {
-        updatePrefs.setGithubRepo(repo)
+    fun setGithubRepo(repo: String): Boolean {
+        val trimmed = repo.trim()
+        if (trimmed.isNotEmpty() && !AppUpdateManager.isValidGithubRepo(trimmed)) {
+            _updateState.update {
+                it.copy(statusMessage = "Repo GitHub không hợp lệ (dùng dạng owner/repo)")
+            }
+            return false
+        }
+        updatePrefs.setGithubRepo(trimmed)
         _updateState.update { it.copy(githubRepo = updatePrefs.getGithubRepo()) }
+        return true
     }
 
     fun checkForUpdateIfDue() {
         if (!updatePrefs.isAutoCheckDue()) return
-        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+        if (_updateState.value.isChecking || _updateState.value.isDownloading || _updateState.value.isVerifying) return
         viewModelScope.launch {
-            _updateState.update { it.copy(isChecking = true, statusMessage = null) }
+            _updateState.update { it.copy(isChecking = true, statusMessage = null, downloadError = null) }
             val result = updateManager.checkForUpdate(
                 githubRepo = updatePrefs.getGithubRepo(),
                 currentVersion = BuildConfig.VERSION_NAME,
             )
-            updatePrefs.setLastCheckTimeMs(System.currentTimeMillis())
+            if (result !is UpdateCheckResult.Error || !result.isTransientNetworkError) {
+                updatePrefs.setLastCheckTimeMs(System.currentTimeMillis())
+            }
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     val skipped = updatePrefs.getSkippedVersionTag()
@@ -109,14 +121,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun checkForUpdateManual() {
-        if (_updateState.value.isChecking || _updateState.value.isDownloading) return
+        if (_updateState.value.isChecking || _updateState.value.isDownloading || _updateState.value.isVerifying) return
         viewModelScope.launch {
-            _updateState.update { it.copy(isChecking = true, statusMessage = null) }
+            _updateState.update { it.copy(isChecking = true, statusMessage = null, downloadError = null) }
             val result = updateManager.checkForUpdate(
                 githubRepo = updatePrefs.getGithubRepo(),
                 currentVersion = BuildConfig.VERSION_NAME,
             )
-            updatePrefs.setLastCheckTimeMs(System.currentTimeMillis())
+            if (result !is UpdateCheckResult.Error || !result.isTransientNetworkError) {
+                updatePrefs.setLastCheckTimeMs(System.currentTimeMillis())
+            }
             when (result) {
                 is UpdateCheckResult.UpdateAvailable -> {
                     _updateState.update {
@@ -145,14 +159,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startDownloadAndInstall(info: AppUpdateInfo) {
-        if (_updateState.value.isDownloading) return
+        if (_updateState.value.isDownloading || _updateState.value.isVerifying) return
         viewModelScope.launch {
             _updateState.update {
                 it.copy(
                     isDownloading = true,
+                    isVerifying = false,
                     downloadProgress = 0f,
                     downloadedBytes = 0L,
                     totalBytes = info.apkSizeBytes,
+                    downloadError = null,
                     statusMessage = null,
                     needsInstallPermission = false,
                 )
@@ -161,6 +177,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 val apkFile = updateManager.downloadApk(
                     apkUrl = info.apkUrl,
                     versionName = info.versionName,
+                    expectedSha256 = info.sha256Hex,
                 ) { read, total ->
                     val effectiveTotal = if (total > 0L) total else info.apkSizeBytes
                     val frac = if (effectiveTotal > 0L) (read.toFloat() / effectiveTotal).coerceIn(0f, 1f) else 0f
@@ -172,19 +189,40 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                         )
                     }
                 }
+                _updateState.update { it.copy(isDownloading = false, isVerifying = true) }
+                val verifyError = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    updateManager.verifyDownloadedApk(apkFile)
+                }
+                if (verifyError != null) {
+                    apkFile.delete()
+                    _updateState.update {
+                        it.copy(
+                            isVerifying = false,
+                            downloadError = verifyError,
+                            statusMessage = verifyError,
+                        )
+                    }
+                    return@launch
+                }
                 val canInstall = updateManager.canRequestPackageInstalls()
                 _updateState.update {
                     it.copy(
                         isDownloading = false,
+                        isVerifying = false,
                         downloadedApk = apkFile,
                         needsInstallPermission = !canInstall,
                     )
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
+                val msg = "Lỗi tải cập nhật: ${e.message ?: "không xác định"}"
                 _updateState.update {
                     it.copy(
                         isDownloading = false,
-                        statusMessage = "Lỗi tải cập nhật: ${e.message}",
+                        isVerifying = false,
+                        downloadError = msg,
+                        statusMessage = msg,
                     )
                 }
             }
@@ -211,6 +249,8 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             it.copy(
                 availableUpdate = null,
                 downloadedApk = null,
+                isVerifying = false,
+                downloadError = null,
                 needsInstallPermission = false,
             )
         }

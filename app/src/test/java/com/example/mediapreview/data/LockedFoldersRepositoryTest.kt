@@ -18,7 +18,7 @@ class LockedFoldersRepositoryTest {
         repo.lockFolder("Private", "secret123", folderPath = "/storage/Private", itemCount = 5)
         val firstHash = prefs.getString("Private", null)!!
 
-        assertTrue(firstHash.startsWith("pbkdf2:"))
+        assertTrue(firstHash.startsWith("pbkdf2:120000:"))
         assertTrue(repo.isLocked("Private"))
         assertFalse(repo.isBiometricOnly("Private"))
         assertEquals("/storage/Private", repo.getFolderPath("Private"))
@@ -44,6 +44,23 @@ class LockedFoldersRepositoryTest {
         val repo = LockedFoldersRepository(prefs)
         assertTrue(repo.verifyPassword("Vacation", "pass1234"))
         assertFalse(repo.verifyPassword("Vacation", "wrong"))
+    }
+
+    @Test
+    fun verifyPassword_supportsLegacyTwoPartPbkdf2Format() {
+        val salt = ByteArray(16) { it.toByte() }
+        val spec = javax.crypto.spec.PBEKeySpec("oldpass".toCharArray(), salt, 10_000, 256)
+        val derived = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            .generateSecret(spec).encoded
+        val saltHex = salt.joinToString("") { "%02x".format(it) }
+        val hashHex = derived.joinToString("") { "%02x".format(it) }
+
+        val prefs = InMemorySharedPreferences()
+        prefs.edit().putString("LegacyFolder", "pbkdf2:$saltHex:$hashHex").apply()
+
+        val repo = LockedFoldersRepository(prefs)
+        assertTrue(repo.verifyPassword("LegacyFolder", "oldpass"))
+        assertFalse(repo.verifyPassword("LegacyFolder", "wrongpass"))
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.example.mediapreview.data
 import android.content.Context
 import android.os.Environment
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * Centralizes locked-folder ("vault") storage paths and migrates legacy files
@@ -26,10 +27,26 @@ object VaultStorage {
     fun legacyVaultRootDir(context: Context): File? =
         context.getExternalFilesDir(LEGACY_DIR_NAME)
 
+    /** Legacy ASCII-only sanitization retained for backward compatibility with older vault dirs. */
     fun sanitizeFolderName(name: String): String {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return "folder"
         return trimmed.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "folder" }.take(64)
+    }
+
+    /**
+     * Collision-free vault directory name: combines the sanitized slug with an 8-hex-char
+     * SHA-256 suffix of the trimmed original name so distinct Vietnamese/Unicode folder names
+     * (e.g. "Cá" vs "Cỏ") never map to the same directory.
+     */
+    fun vaultDirName(name: String): String {
+        val trimmed = name.trim().ifEmpty { "folder" }
+        val slug = sanitizeFolderName(trimmed).take(55).ifBlank { "folder" }
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(trimmed.toByteArray(Charsets.UTF_8))
+            .take(4)
+            .joinToString("") { "%02x".format(it) }
+        return "${slug}_$hash"
     }
 
     fun ensureNomedia(dir: File) {
@@ -42,40 +59,55 @@ object VaultStorage {
         }
     }
 
+    private fun hasRealFiles(dir: File?): Boolean =
+        dir?.listFiles()?.any { it.isFile && it.name != ".nomedia" } == true
+
     /**
      * Returns the vault directory for [folderName].
-     * Prefers `/Pictures/.MediaPreviewVault/<sanitized>` when MANAGE_EXTERNAL_STORAGE is held,
-     * unless files still live only in the legacy `Android/data/.../locked/` directory.
+     * Prefers the collision-free hashed directory, falling back to legacy sanitized names
+     * when older locked folders still store files there.
      */
     fun getSecureDir(context: Context, folderName: String): File {
-        val sanitized = sanitizeFolderName(folderName)
-        val publicDir = File(vaultRootDir(), sanitized)
-        val legacyDir = legacyVaultRootDir(context)?.let { File(it, sanitized) }
+        val hashed = vaultDirName(folderName)
+        val legacyName = sanitizeFolderName(folderName)
+        val publicRoot = vaultRootDir()
+        val legacyRoot = legacyVaultRootDir(context)
+
+        val publicHashed = File(publicRoot, hashed)
+        val publicLegacy = File(publicRoot, legacyName)
+        val legacyHashed = legacyRoot?.let { File(it, hashed) }
+        val legacyOld = legacyRoot?.let { File(it, legacyName) }
 
         if (Environment.isExternalStorageManager()) {
-            val publicHasFiles = publicDir.listFiles()?.any { it.isFile && it.name != ".nomedia" } == true
-            val legacyHasFiles = legacyDir?.listFiles()?.any { it.isFile && it.name != ".nomedia" } == true
-            if (!publicHasFiles && legacyHasFiles && legacyDir != null) {
-                return legacyDir
+            return when {
+                hasRealFiles(publicHashed) -> publicHashed
+                hasRealFiles(publicLegacy) -> publicLegacy
+                legacyHashed != null && hasRealFiles(legacyHashed) -> legacyHashed
+                legacyOld != null && hasRealFiles(legacyOld) -> legacyOld
+                else -> publicHashed
             }
-            return publicDir
         }
-        return legacyDir ?: publicDir
+        return when {
+            legacyHashed != null && hasRealFiles(legacyHashed) -> legacyHashed
+            legacyOld != null && hasRealFiles(legacyOld) -> legacyOld
+            legacyHashed != null -> legacyHashed
+            else -> publicHashed
+        }
     }
 
     /**
-     * Returns the preferred destination directory when locking a folder.
+     * Returns the collision-free destination directory when locking a folder.
      */
     fun getTargetSecureDir(context: Context, folderName: String): File {
-        val sanitized = sanitizeFolderName(folderName)
+        val dirName = vaultDirName(folderName)
         return if (Environment.isExternalStorageManager()) {
             val root = vaultRootDir()
             ensureNomedia(root)
-            File(root, sanitized).also { ensureNomedia(it) }
+            File(root, dirName).also { ensureNomedia(it) }
         } else {
             val root = legacyVaultRootDir(context) ?: File(context.filesDir, LEGACY_DIR_NAME)
             ensureNomedia(root)
-            File(root, sanitized).also { ensureNomedia(it) }
+            File(root, dirName).also { ensureNomedia(it) }
         }
     }
 
@@ -101,8 +133,21 @@ object VaultStorage {
     }
 
     /**
+     * Returns the set of legacy sanitized folder names that collide across two or more
+     * distinct locked folder names (e.g. "Cá" and "Cỏ" both sanitize to "C_").
+     * Colliding legacy folders must NOT be auto-migrated blindly to avoid mixing files.
+     */
+    internal fun findCollidingLegacySlugs(folderNames: Collection<String>): Set<String> =
+        folderNames
+            .distinct()
+            .groupingBy { sanitizeFolderName(it) }
+            .eachCount()
+            .filterValues { it > 1 }
+            .keys
+
+    /**
      * Migrates files from legacy `Android/data/<pkg>/files/locked/<folder>/` to
-     * `/Pictures/.MediaPreviewVault/<folder>/` when `MANAGE_EXTERNAL_STORAGE` is granted.
+     * `/Pictures/.MediaPreviewVault/<folder>_<hash>/` when `MANAGE_EXTERNAL_STORAGE` is granted.
      * Source files are only deleted after verifying destination size matches source size.
      */
     fun migrateLegacyVaultIfNeeded(
@@ -116,35 +161,49 @@ object VaultStorage {
         val publicRoot = vaultRootDir()
         ensureNomedia(publicRoot)
 
-        lockedFoldersRepo.getLockedFolders().forEach { folderName ->
+        val lockedFolders = lockedFoldersRepo.getLockedFolders()
+        val collidingSlugs = findCollidingLegacySlugs(lockedFolders)
+
+        lockedFolders.forEach { folderName ->
             val sanitized = sanitizeFolderName(folderName)
-            val legacyDir = File(legacyRoot, sanitized)
-            if (!legacyDir.exists() || !legacyDir.isDirectory) return@forEach
-
-            val targetDir = File(publicRoot, sanitized)
-            ensureNomedia(targetDir)
-
-            val files = legacyDir.listFiles()?.filter { it.isFile && it.name != ".nomedia" } ?: emptyList()
-            files.forEach { src ->
-                val dst = File(targetDir, src.name)
-                try {
-                    if (!dst.exists() || dst.length() != src.length()) {
-                        src.copyTo(dst, overwrite = true)
-                    }
-                    if (dst.exists() && dst.length() == src.length()) {
-                        src.delete()
-                    }
-                } catch (_: Exception) {
-                    // Keep source intact if copy failed
+            val hashed = vaultDirName(folderName)
+            val candidates = buildList {
+                add(File(legacyRoot, hashed))
+                // Skip ambiguous legacy slug directories when multiple folder names collide on it
+                if (sanitized !in collidingSlugs) {
+                    add(File(legacyRoot, sanitized))
                 }
             }
+            val sourceDirs = candidates
+                .distinctBy { it.absolutePath }
+                .filter { it.exists() && it.isDirectory }
+            if (sourceDirs.isEmpty()) return@forEach
 
-            // Update stored secure path if migration moved or target dir is active
-            val remaining = legacyDir.listFiles()?.filter { it.isFile && it.name != ".nomedia" } ?: emptyList()
-            if (remaining.isEmpty()) {
-                legacyDir.listFiles()?.forEach { if (it.name == ".nomedia") it.delete() }
-                legacyDir.delete()
-                lockedFoldersRepo.saveSecurePath(folderName, targetDir.absolutePath)
+            val targetDir = File(publicRoot, hashed)
+            ensureNomedia(targetDir)
+
+            sourceDirs.forEach { legacyDir ->
+                val files = legacyDir.listFiles()?.filter { it.isFile && it.name != ".nomedia" } ?: emptyList()
+                files.forEach { src ->
+                    val dst = File(targetDir, src.name)
+                    try {
+                        if (!dst.exists() || dst.length() != src.length()) {
+                            src.copyTo(dst, overwrite = true)
+                        }
+                        if (dst.exists() && dst.length() == src.length()) {
+                            src.delete()
+                        }
+                    } catch (_: Exception) {
+                        // Keep source intact if copy failed
+                    }
+                }
+
+                val remaining = legacyDir.listFiles()?.filter { it.isFile && it.name != ".nomedia" } ?: emptyList()
+                if (remaining.isEmpty()) {
+                    legacyDir.listFiles()?.forEach { if (it.name == ".nomedia") it.delete() }
+                    legacyDir.delete()
+                    lockedFoldersRepo.saveSecurePath(folderName, targetDir.absolutePath)
+                }
             }
         }
     }
